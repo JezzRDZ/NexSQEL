@@ -58,6 +58,8 @@ public sealed class MainForm : Form
     private readonly WebView2 _webView;
     private readonly System.Windows.Forms.Timer _pulseTimer;
     private float _pulsePhase;
+    private readonly UpdateService _updateService = new();
+    private bool _isCheckingUpdates;
 
     public MainForm()
     {
@@ -300,6 +302,7 @@ public sealed class MainForm : Form
         _settingsMenu.Items.Add(fontSizeSubMenu);
         _settingsMenu.Items.Add(new ToolStripSeparator());
         _settingsMenu.Items.Add(new ToolStripMenuItem("AI Settings...", null, (_, _) => OpenAiSettingsDialog()));
+        _settingsMenu.Items.Add(new ToolStripMenuItem($"Check for Updates... (v{UpdateService.GetCurrentVersionString()})", null, async (_, _) => await CheckForUpdatesAsync(silent: false)));
 
         _btnThemeToggle = CreateToolbarIconButton(
             ModernButtonIcon.Cog,
@@ -452,6 +455,7 @@ public sealed class MainForm : Form
                     {
                         PostMessage("udlChanged", new { path = (string?)null, fileName = (string?)null });
                     }
+                    _ = CheckForUpdatesDelayedAsync();
                     break;
 
                 case "saveQuery":
@@ -1730,6 +1734,132 @@ public sealed class MainForm : Form
             _config.ClaudeApiKeyEncrypted = SecretProtector.Protect(dlg.ClaudeApiKey);
             AppConfig.Save(_config);
             NotifyAiConfig();
+        }
+    }
+
+    private async Task CheckForUpdatesDelayedAsync()
+    {
+        try
+        {
+            await Task.Delay(3000);
+            if (!IsDisposed && IsHandleCreated)
+            {
+                await CheckForUpdatesAsync(silent: true);
+            }
+        }
+        catch
+        {
+            // Ignore background startup check failures
+        }
+    }
+
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (_isCheckingUpdates)
+        {
+            return;
+        }
+
+        _isCheckingUpdates = true;
+        try
+        {
+            if (!silent)
+            {
+                SetStatus("Checking for updates...", WarningStatusColor);
+            }
+
+            UpdateCheckResult result = await _updateService.CheckForUpdateAsync();
+
+            if (!string.IsNullOrWhiteSpace(result.Error))
+            {
+                if (!silent)
+                {
+                    SetStatus("Update check failed", MutedStatusColor);
+                    MessageBox.Show(
+                        this,
+                        result.Error,
+                        "NexSQEL Updates",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                return;
+            }
+
+            if (!result.UpdateAvailable)
+            {
+                if (!silent)
+                {
+                    SetStatus($"Up to date (v{result.CurrentVersion})", SuccessStatusColor);
+                    MessageBox.Show(
+                        this,
+                        $"You are using the latest version of NexSQEL (v{result.CurrentVersion}).",
+                        "NexSQEL Updates",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                return;
+            }
+
+            string prompt = $"A new version of NexSQEL is available!\n\n" +
+                            $"Current version: v{result.CurrentVersion}\n" +
+                            $"Latest version:  v{result.LatestVersion}\n\n" +
+                            $"Would you like to download and install it now?";
+
+            if (MessageBox.Show(
+                    this,
+                    prompt,
+                    "NexSQEL Update Available",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information) != DialogResult.Yes)
+            {
+                SetStatus($"Update v{result.LatestVersion} available", WarningStatusColor);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(result.DownloadUrl))
+            {
+                if (!string.IsNullOrWhiteSpace(result.ReleaseUrl))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = result.ReleaseUrl,
+                        UseShellExecute = true
+                    });
+                }
+                return;
+            }
+
+            var progress = new Progress<int>(percent =>
+            {
+                SetStatus($"Downloading update v{result.LatestVersion}... {percent}%", WarningStatusColor);
+            });
+
+            SetStatus($"Downloading update v{result.LatestVersion}...", WarningStatusColor);
+            string installerPath = await _updateService.DownloadInstallerAsync(
+                result.DownloadUrl,
+                result.LatestVersion,
+                progress);
+
+            SetStatus("Installing update...", SuccessStatusColor);
+            UpdateService.LaunchInstallerAndExit(installerPath);
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            if (!silent)
+            {
+                SetStatus("Update failed", ErrorStatusColor);
+                MessageBox.Show(
+                    this,
+                    $"Could not complete update:\n{ex.Message}",
+                    "NexSQEL Updates",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+        finally
+        {
+            _isCheckingUpdates = false;
         }
     }
 
