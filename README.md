@@ -1,4 +1,8 @@
-# NexSQEL
+<p align="center">
+  <img src="assets/logo.png" alt="NexSQEL Logo" width="128" />
+</p>
+
+<h1 align="center">NexSQEL</h1>
 
 **A modern, lightweight SQL Server client engineered to bridge legacy SQL Server (7.0 / 2000 / 2005) and modern SQL Server instances — with cross-server querying in a single script.**
 
