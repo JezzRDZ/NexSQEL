@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexSQEL</title>
+  <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.1/dist/css/tabulator_midnight.min.css" />
+  <link rel="stylesheet" href="styles.css?v=106" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div id="schema-section">
+        <div class="pane-header">
+          <div class="pane-title-wrap">
+            <svg class="ui-icon ui-icon-accent" viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+              <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+            </svg>
+            <span class="pane-title">Schema Explorer</span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-collapse-schema" class="icon-btn" title="Collapse all">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m7 20 5-5 5 5"></path>
+                <path d="m7 4 5 5 5-5"></path>
+              </svg>
+            </button>
+            <button id="btn-refresh-schema" class="icon-btn" title="Reload schema">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                <path d="M3 3v5h5"></path>
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+                <path d="M16 16h5v5"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="db-selector-box">
+          <div class="select-wrap">
+            <svg class="ui-icon input-leading-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+              <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+            </svg>
+            <select id="db-select" aria-label="Select database" disabled>
+              <option value="">Not connected</option>
+            </select>
+            <svg class="ui-icon select-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"></path>
+            </svg>
+          </div>
+        </div>
+
+        <div class="search-box">
+          <div class="search-input-wrap">
+            <svg class="ui-icon input-leading-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <input id="schema-search" type="text" placeholder="Filter tables or columns..." autocomplete="off" />
+            <button id="btn-clear-search" class="clear-search-btn hidden" title="Clear filter" aria-label="Clear filter">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18 6 6 18"></path>
+                <path d="m6 6 12 12"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="schema-summary" class="schema-summary">No active connection</div>
+        <div id="schema-tree" class="schema-tree">
+          <div class="empty-state">
+            <div class="empty-icon-ring">
+              <svg class="ui-icon ui-icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+                <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+              </svg>
+            </div>
+            <p class="empty-title">No Connection Active</p>
+            <p class="empty-desc">Connect to SQL Server or open a <strong>.udl</strong> file to browse tables, views, and columns.</p>
+            <div class="empty-actions">
+              <button id="btn-open-sql-inline" class="primary-btn">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14"></path>
+                  <path d="M5 12h14"></path>
+                </svg>
+                <span>SQL Server</span>
+              </button>
+              <button id="btn-open-udl-inline" class="secondary-btn">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path>
+                </svg>
+                <span>Open .udl</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="resizer-sidebar" class="resizer resizer-horizontal" title="Resize My Queries"></div>
+
+      <section id="my-queries-section">
+        <div class="pane-header">
+          <div class="my-queries-title-wrap">
+            <svg class="ui-icon ui-icon-accent" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+            </svg>
+            <span class="pane-title">My Queries</span>
+            <span id="my-queries-count" class="tree-group-count">0</span>
+          </div>
+          <div class="pane-actions">
+            <button id="btn-new-query" class="icon-btn" title="New query tab">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14"></path>
+                <path d="M5 12h14"></path>
+              </svg>
+            </button>
+            <button id="btn-save-query-sidebar" class="secondary-btn compact-btn" title="Save current query (Ctrl+S)">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+                <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"></path>
+                <path d="M7 3v4a1 1 0 0 0 1 1h7"></path>
+              </svg>
+              <span>Save</span>
+            </button>
+          </div>
+        </div>
+        <div id="my-queries-list" class="my-queries-list">
+          <div class="queries-empty">No saved queries yet</div>
+        </div>
+      </section>
+    </aside>
+
+    <div id="resizer-v" class="resizer resizer-vertical" title="Resize sidebar"></div>
+
+    <main id="workspace">
+      <section id="editor-pane">
+        <div id="tabs-bar" class="tabs-bar">
+          <div id="tabs-list" class="tabs-list"></div>
+          <button id="btn-add-tab" class="tab-add-btn" title="New tab">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14"></path>
+              <path d="M5 12h14"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="pane-header editor-toolbar">
+          <div class="editor-left-actions">
+            <span id="udl-indicator" class="udl-chip">
+              <span class="chip-dot"></span>
+              <span class="chip-text">No connection</span>
+            </span>
+            <span id="active-query-badge" class="badge badge-accent hidden"></span>
+          </div>
+          <div class="pane-actions">
+              <button id="btn-save-query" class="secondary-btn" title="Save query (Ctrl+S)">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"></path>
+                      <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"></path>
+                      <path d="M7 3v4a1 1 0 0 0 1 1h7"></path>
+                  </svg>
+                  <span>Save</span>
+              </button>
+              <button id="btn-save-query-as" class="secondary-btn" title="Save query with a new name">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path>
+                      <path d="M14 2v4a2 2 0 0 0 2 2h4"></path>
+                      <path d="M9 15h6"></path>
+                      <path d="M12 18v-6"></path>
+                  </svg>
+                  <span>Save As</span>
+              </button>
+              <div class="toolbar-sep"></div>
+              <button id="btn-word-wrap" class="toggle-btn" title="Toggle word wrap (Alt+Z)">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3 6h18"></path>
+                      <path d="M3 12h15a3 3 0 1 1 0 6h-4"></path>
+                      <path d="m16 16-2 2 2 2"></path>
+                      <path d="M3 18h7"></path>
+                  </svg>
+                  <span>Wrap</span>
+              </button>
+              <button id="btn-clear-editor" class="secondary-btn" title="Clear editor">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"></path>
+                      <path d="M22 21H7"></path>
+                      <path d="m5 11 9 9"></path>
+                  </svg>
+                  <span>Clear</span>
+              </button>
+              <div class="toolbar-sep"></div>
+              <button id="btn-toggle-ai" class="toggle-btn" title="AI Assistant (Gemini / Claude)">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"></path>
+                  </svg>
+                  <span>AI</span>
+              </button>
+          </div>
+        </div>
+        <div id="monaco-container"></div>
+      </section>
+
+      <div id="resizer-h" class="resizer resizer-horizontal" title="Resize results pane"></div>
+
+      <section id="results-pane">
+        <div class="results-bar">
+          <div class="results-meta">
+            <span id="result-status-badge" class="badge badge-muted">Ready</span>
+            <span class="meta-chip">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v18"></path>
+                <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+                <path d="M3 9h18"></path>
+                <path d="M3 15h18"></path>
+              </svg>
+              <span id="result-rows" class="meta-item">0 rows</span>
+            </span>
+            <span class="meta-chip">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              <span id="result-time" class="meta-item">0 ms</span>
+            </span>
+          </div>
+          <div class="results-actions">
+            <div class="segmented-control" role="group" aria-label="Results mode">
+              <button id="btn-mode-grid" class="seg-btn active" title="Show results in grid">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+                  <path d="M3 9h18"></path>
+                  <path d="M3 15h18"></path>
+                  <path d="M9 3v18"></path>
+                </svg>
+                <span>Grid</span>
+              </button>
+              <button id="btn-mode-text" class="seg-btn" title="Show results as text">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M17 6H3"></path>
+                  <path d="M21 12H3"></path>
+                  <path d="M15 18H3"></path>
+                </svg>
+                <span>Text</span>
+              </button>
+            </div>
+            <div class="toolbar-sep"></div>
+            <button id="btn-copy-no-headers" class="secondary-btn" disabled title="Copy results without headers (TSV)">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+              </svg>
+              <span>Copy</span>
+            </button>
+            <button id="btn-copy-with-headers" class="secondary-btn" disabled title="Copy results with headers (TSV)">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect>
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                <path d="M12 11h4"></path>
+                <path d="M12 16h4"></path>
+                <path d="M8 11h.01"></path>
+                <path d="M8 16h.01"></path>
+              </svg>
+              <span>Copy w/ Headers</span>
+            </button>
+            <button id="btn-export-csv" class="secondary-btn" disabled title="Export results to CSV">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" x2="12" y1="15" y2="3"></line>
+              </svg>
+              <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="results-body">
+          <div id="empty-results" class="empty-state">
+            <div class="empty-icon-ring">
+              <svg class="ui-icon ui-icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" x2="20" y1="19" y2="19"></line>
+              </svg>
+            </div>
+            <p class="empty-title">Ready to Run Queries</p>
+            <p class="empty-desc">Press <kbd>F5</kbd> or <kbd>Ctrl+Enter</kbd> to execute the selected SQL or the full script.</p>
+          </div>
+          <div id="results-find-bar" class="results-find-bar hidden">
+            <input id="results-find-input" class="results-find-input" type="text" placeholder="Find in results... (Enter / Shift+Enter)" />
+            <span id="results-find-count" class="results-find-count">0 / 0</span>
+            <button id="btn-find-prev" class="icon-btn" title="Previous match (Shift+Enter)">&#x25B2;</button>
+            <button id="btn-find-next" class="icon-btn" title="Next match (Enter)">&#x25BC;</button>
+            <button id="btn-find-close" class="icon-btn" title="Close (Esc)">&#x2715;</button>
+          </div>
+          <div id="results-grid" class="hidden"></div>
+          <textarea id="results-text" class="results-text hidden" readonly spellcheck="false"></textarea>
+          <div id="error-panel" class="error-panel hidden"></div>
+        </div>
+      </section>
+    </main>
+
+    <aside id="ai-panel" class="ai-panel">
+      <div class="ai-panel-header">
+        <div class="ai-panel-title-wrap">
+          <svg class="ui-icon ui-icon-accent" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"></path>
+          </svg>
+          <span class="pane-title">AI Assistant</span>
+          <span id="ai-provider-badge" class="ai-provider-badge">Gemini</span>
+        </div>
+        <div class="pane-actions">
+          <button id="btn-ai-new" class="icon-btn" title="New chat">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14"></path>
+              <path d="M5 12h14"></path>
+            </svg>
+          </button>
+          <button id="btn-ai-history" class="icon-btn" title="Chat history">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+              <path d="M3 3v5h5"></path>
+              <path d="M12 7v5l3 2"></path>
+            </svg>
+          </button>
+          <button id="btn-ai-settings" class="icon-btn" title="AI Settings (Token &amp; Model)">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M12 2v3m0 14v3M4.93 4.93l2.12 2.12m9.9 9.9 2.12 2.12M2 12h3m14 0h3M4.93 19.07l2.12-2.12m9.9-9.9 2.12-2.12"></path>
+            </svg>
+          </button>
+          <button id="btn-ai-close" class="icon-btn" title="Close AI Assistant">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="ai-history-drawer" class="ai-history-drawer hidden"></div>
+
+      <div id="ai-messages" class="ai-messages">
+        <div class="ai-empty-hint">
+          Ask in natural language to generate T-SQL using your active database schema, or click <strong>Fix with AI</strong> on any SQL error.
+        </div>
+      </div>
+
+      <div class="ai-input-wrap">
+        <textarea id="ai-input" class="ai-input" rows="3" placeholder="Ask AI to write or fix SQL... (Enter to send, Shift+Enter for newline)"></textarea>
+        <div class="ai-input-actions">
+          <span id="ai-status-text" class="ai-status-text"></span>
+          <button id="btn-ai-send" class="primary-btn">Send</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="grid-context-menu" class="context-menu hidden">
+    <button id="ctx-copy-no-headers" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>
+      <span>Copy</span>
+    </button>
+    <button id="ctx-copy-with-headers" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"></path></svg>
+      <span>Copy with Headers</span>
+    </button>
+    <div class="context-menu-sep"></div>
+    <button id="ctx-select-all" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="m9 12 2 2 4-4"></path></svg>
+      <span>Select All</span>
+    </button>
+    <div class="context-menu-sep"></div>
+    <button id="ctx-view-all-grid" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" x2="14" y1="3" y2="10"></line><line x1="3" x2="10" y1="21" y2="14"></line></svg>
+      <span>View all rows in grid</span>
+    </button>
+    <button id="ctx-open-excel-all" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M8 13h2M14 13h2M8 17h2M14 17h2"></path></svg>
+      <span>Open in Excel — all rows</span>
+    </button>
+  </div>
+
+  <div id="table-context-menu" class="context-menu hidden">
+    <button id="tctx-top-100" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+      <span>SELECT TOP 100 *</span>
+    </button>
+    <button id="tctx-top-1000" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+      <span>SELECT TOP 1,000 *</span>
+    </button>
+    <button id="tctx-count" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" x2="20" y1="9" y2="9"></line><line x1="4" x2="20" y1="15" y2="15"></line><line x1="10" x2="8" y1="3" y2="21"></line><line x1="16" x2="14" y1="3" y2="21"></line></svg>
+      <span>SELECT COUNT(*)</span>
+    </button>
+    <button id="tctx-where" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+      <span>SELECT * ... WHERE</span>
+    </button>
+    <button id="tctx-order-desc" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 16 4 4 4-4"></path><path d="M7 20V4"></path><path d="M11 4h10"></path><path d="M11 8h7"></path><path d="M11 12h4"></path></svg>
+      <span>SELECT TOP 100 ... ORDER BY DESC</span>
+    </button>
+    <button id="tctx-all-cols" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="8" x2="21" y1="6" y2="6"></line><line x1="8" x2="21" y1="12" y2="12"></line><line x1="8" x2="21" y1="18" y2="18"></line><line x1="3" x2="3.01" y1="6" y2="6"></line><line x1="3" x2="3.01" y1="12" y2="12"></line><line x1="3" x2="3.01" y1="18" y2="18"></line></svg>
+      <span>SELECT &lt;all columns&gt;</span>
+    </button>
+    <div class="context-menu-sep"></div>
+    <button id="tctx-excel-1000" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M8 13h2M14 13h2M8 17h2M14 17h2"></path></svg>
+      <span>Open top 1,000 rows in Excel</span>
+    </button>
+    <button id="tctx-excel-50000" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M8 13h2M14 13h2M8 17h2M14 17h2"></path></svg>
+      <span>Open top 50,000 rows in Excel</span>
+    </button>
+  </div>
+
+  <div id="save-query-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="save-modal-title">
+      <div class="modal-header">
+        <div class="modal-icon-box">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+          </svg>
+        </div>
+        <div>
+          <div id="save-modal-title" class="modal-title">Save Query</div>
+          <div id="save-modal-connection" class="modal-subtitle"></div>
+        </div>
+      </div>
+      <input id="save-query-name" class="modal-input" type="text" placeholder="Enter a descriptive query name..." autocomplete="off" />
+      <div class="modal-actions">
+        <button id="btn-modal-cancel" class="secondary-btn">Cancel</button>
+        <button id="btn-modal-save" class="primary-btn">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5"></path>
+          </svg>
+          <span>Save Query</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/tabulator-tables@6.3.1/dist/js/tabulator.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
+  <script src="app.js?v=106"></script>
+</body>
+</html>

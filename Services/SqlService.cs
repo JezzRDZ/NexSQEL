@@ -1,0 +1,1048 @@
+using System.Data;
+using System.Data.Common;
+using System.Data.OleDb;
+using System.Diagnostics;
+using System.Text;
+using LegacySqlClient.Models;
+using Microsoft.Data.SqlClient;
+
+namespace LegacySqlClient.Services;
+
+/// <summary>
+/// Provides asynchronous connectivity and metadata/query execution for both SQL Server 7.0 (OLE-DB .udl)
+/// and modern SQL Server instances (Microsoft.Data.SqlClient).
+/// </summary>
+public sealed class SqlService
+{
+    private const string DatabasesQuerySql = "SELECT name FROM master.dbo.sysdatabases ORDER BY name";
+
+    private const string ModernSchemaQuerySql = """
+        SELECT s.name AS SchemaName,
+               o.name AS TableName,
+               CASE
+                   WHEN o.type = 'S' OR (o.type = 'U' AND o.is_ms_shipped = 1) THEN 'S'
+                   WHEN o.type = 'V' AND o.is_ms_shipped = 1 THEN 'SV'
+                   WHEN o.type = 'V' THEN 'V'
+                   ELSE 'U'
+               END AS ObjectType,
+               c.name AS ColumnName,
+               t.name AS DataType,
+               CAST(c.max_length AS int) AS MaxLength
+        FROM sys.objects o
+        INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+        INNER JOIN sys.columns c ON o.object_id = c.object_id
+        INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
+        WHERE o.type IN ('U', 'V', 'S')
+        ORDER BY s.name, o.name, c.column_id
+        """;
+
+    private const string LegacySchemaQuerySql = """
+        SELECT ISNULL(USER_NAME(o.uid), 'dbo') AS SchemaName,
+               o.name AS TableName,
+               CASE
+                   WHEN o.xtype = 'S' OR (o.xtype = 'U' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1) THEN 'S'
+                   WHEN o.xtype = 'V' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1 THEN 'SV'
+                   WHEN o.xtype = 'V' THEN 'V'
+                   ELSE 'U'
+               END AS ObjectType,
+               c.name AS ColumnName,
+               t.name AS DataType,
+               c.length AS MaxLength
+        FROM sysobjects o
+        INNER JOIN syscolumns c ON o.id = c.id
+        INNER JOIN systypes t ON c.xusertype = t.xusertype
+        WHERE o.xtype IN ('U', 'V', 'S')
+        ORDER BY SchemaName, o.name, c.colorder
+        """;
+
+    private readonly object _commandLock = new();
+    private DbCommand? _activeCommand;
+
+    public static string BuildConnectionString(string udlPath)
+    {
+        if (HasUtf16LeBom(udlPath))
+        {
+            return $"File Name={udlPath};";
+        }
+
+        string? initString = TryReadUdlInitString(udlPath);
+        return !string.IsNullOrWhiteSpace(initString)
+            ? initString
+            : $"File Name={udlPath};";
+    }
+
+    public static string BuildSqlClientConnectionString(ConnectionProfile profile, string? databaseName = null)
+    {
+        string? initialCatalog = !string.IsNullOrWhiteSpace(databaseName)
+            ? databaseName
+            : profile.Database;
+
+        var builder = new SqlConnectionStringBuilder
+        {
+            DataSource = profile.Server?.Trim() ?? string.Empty,
+            IntegratedSecurity = profile.IntegratedSecurity,
+            TrustServerCertificate = profile.TrustServerCertificate,
+            Encrypt = profile.Encrypt,
+            ConnectTimeout = 15
+        };
+
+        if (!string.IsNullOrWhiteSpace(initialCatalog))
+        {
+            builder.InitialCatalog = initialCatalog.Trim();
+        }
+
+        if (!profile.IntegratedSecurity)
+        {
+            builder.UserID = profile.UserId?.Trim() ?? string.Empty;
+            builder.Password = profile.Password ?? string.Empty;
+        }
+
+        return builder.ConnectionString;
+    }
+
+    private static bool HasUtf16LeBom(string udlPath)
+    {
+        try
+        {
+            Span<byte> bom = stackalloc byte[2];
+            using var fs = File.OpenRead(udlPath);
+            int read = fs.Read(bom);
+            return read == 2 && bom[0] == 0xFF && bom[1] == 0xFE;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? TryReadUdlInitString(string udlPath)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(udlPath);
+            string content;
+            try
+            {
+                var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                int offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+                content = utf8Strict.GetString(bytes, offset, bytes.Length - offset);
+            }
+            catch (DecoderFallbackException)
+            {
+                content = Encoding.Latin1.GetString(bytes);
+            }
+
+            using var reader = new StringReader(content);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0 ||
+                    trimmed.StartsWith(';') ||
+                    trimmed.Equals("[oledb]", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                return trimmed;
+            }
+        }
+        catch
+        {
+            // Fall back to File Name= if reading fails.
+        }
+
+        return null;
+    }
+
+    public void CancelCurrentQuery()
+    {
+        DbCommand? cmd;
+        lock (_commandLock)
+        {
+            cmd = _activeCommand;
+        }
+
+        if (cmd is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cmd.Cancel();
+        }
+        catch
+        {
+            // Ignore cancellation race if command already completed or disposed.
+        }
+    }
+
+    private static DbConnection OpenConnection(ConnectionProfile profile, string? databaseName = null)
+    {
+        if (profile.Kind == ConnectionKind.SqlClient)
+        {
+            var sqlConnection = new SqlConnection(BuildSqlClientConnectionString(profile, databaseName));
+            sqlConnection.Open();
+            return sqlConnection;
+        }
+
+        if (string.IsNullOrWhiteSpace(profile.UdlPath))
+        {
+            throw new InvalidOperationException("No se especificó la ruta del archivo .udl.");
+        }
+
+        var oleDbConnection = new OleDbConnection(BuildConnectionString(profile.UdlPath));
+        oleDbConnection.Open();
+        string? targetDb = !string.IsNullOrWhiteSpace(databaseName) ? databaseName : profile.Database;
+        if (!string.IsNullOrWhiteSpace(targetDb) &&
+            !string.Equals(oleDbConnection.Database, targetDb, StringComparison.OrdinalIgnoreCase))
+        {
+            oleDbConnection.ChangeDatabase(targetDb);
+        }
+
+        return oleDbConnection;
+    }
+
+    private static bool IsModernSqlServer(ConnectionProfile profile, DbConnection connection)
+    {
+        if (profile.Kind == ConnectionKind.SqlClient)
+        {
+            return true;
+        }
+
+        try
+        {
+            string version = connection.ServerVersion ?? string.Empty;
+            int dotIndex = version.IndexOf('.');
+            string majorPart = dotIndex > 0 ? version[..dotIndex] : version;
+            return int.TryParse(majorPart, out int major) && major >= 9;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task<(string ServerVersion, string Database)> TestConnectionAsync(
+        ConnectionProfile profile,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile);
+            ct.ThrowIfCancellationRequested();
+            string version = string.Empty;
+            try
+            {
+                version = connection.ServerVersion ?? string.Empty;
+            }
+            catch
+            {
+                // Some providers may not expose ServerVersion.
+            }
+
+            return (version, connection.Database ?? string.Empty);
+        }, ct);
+    }
+
+    public async Task<DatabaseListResult> LoadDatabasesAsync(
+        ConnectionProfile profile,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile);
+            ct.ThrowIfCancellationRequested();
+
+            string currentDb = connection.Database ?? string.Empty;
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = DatabasesQuerySql;
+            command.CommandTimeout = 30;
+
+            using var registration = ct.Register(() =>
+            {
+                try { command.Cancel(); } catch { }
+            });
+
+            using DbDataReader reader = command.ExecuteReader();
+            var databases = new List<string>();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                string dbName = (Convert.ToString(reader["name"]) ?? string.Empty).Trim();
+                if (dbName.Length > 0)
+                {
+                    databases.Add(dbName);
+                }
+            }
+
+            string? canonicalCurrent = databases.FirstOrDefault(
+                d => string.Equals(d, currentDb, StringComparison.OrdinalIgnoreCase));
+
+            if (!string.IsNullOrWhiteSpace(canonicalCurrent))
+            {
+                currentDb = canonicalCurrent;
+            }
+            else if (string.IsNullOrWhiteSpace(currentDb) && databases.Count > 0)
+            {
+                currentDb = databases[0];
+            }
+
+            return new DatabaseListResult(databases, currentDb);
+        }, ct);
+    }
+
+    public async Task<SchemaResult> LoadSchemaAsync(
+        ConnectionProfile profile,
+        string? databaseName = null,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            var sw = Stopwatch.StartNew();
+
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            string schemaQuery = IsModernSqlServer(profile, connection)
+                ? ModernSchemaQuerySql
+                : LegacySchemaQuerySql;
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = schemaQuery;
+            command.CommandTimeout = 30;
+
+            using var registration = ct.Register(() =>
+            {
+                try { command.Cancel(); } catch { }
+            });
+
+            using DbDataReader reader = command.ExecuteReader();
+
+            var tablesByKey = new Dictionary<string, TableSchema>(StringComparer.OrdinalIgnoreCase);
+            var orderedTables = new List<TableSchema>();
+
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+
+                string schemaName = (Convert.ToString(reader["SchemaName"]) ?? "dbo").Trim();
+                if (schemaName.Length == 0)
+                {
+                    schemaName = "dbo";
+                }
+
+                string tableName = Convert.ToString(reader["TableName"]) ?? string.Empty;
+                string objectType = (Convert.ToString(reader["ObjectType"]) ?? "U").Trim();
+                string columnName = Convert.ToString(reader["ColumnName"]) ?? string.Empty;
+                string dataType = Convert.ToString(reader["DataType"]) ?? string.Empty;
+                int maxLength = reader["MaxLength"] == DBNull.Value ? 0 : Convert.ToInt32(reader["MaxLength"]);
+
+                string tableKey = $"{objectType}:{schemaName}:{tableName}";
+                if (!tablesByKey.TryGetValue(tableKey, out TableSchema? table))
+                {
+                    table = new TableSchema(schemaName, tableName, objectType, new List<ColumnSchema>());
+                    tablesByKey[tableKey] = table;
+                    orderedTables.Add(table);
+                }
+
+                table.Columns.Add(new ColumnSchema(columnName, dataType, maxLength));
+            }
+
+            sw.Stop();
+            string activeDb = !string.IsNullOrWhiteSpace(connection.Database)
+                ? connection.Database
+                : (databaseName ?? string.Empty);
+            return new SchemaResult(activeDb, orderedTables, sw.ElapsedMilliseconds);
+        }, ct);
+    }
+
+    public async Task<QueryResult> ExecuteQueryAsync(
+        ConnectionProfile profile,
+        string sql,
+        string? databaseName = null,
+        CancellationToken ct = default,
+        IReadOnlyList<ConnectionProfile>? availableConnections = null)
+    {
+        return await Task.Run(() =>
+        {
+            var sw = Stopwatch.StartNew();
+
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            string effectiveSql = ProcessCrossServerImports(connection, profile, sql, availableConnections, ct);
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = effectiveSql;
+            command.CommandTimeout = 0;
+
+            lock (_commandLock)
+            {
+                _activeCommand = command;
+            }
+
+            using var registration = ct.Register(() =>
+            {
+                try { command.Cancel(); } catch { }
+            });
+
+            try
+            {
+                using DbDataReader reader = command.ExecuteReader();
+                var resultSets = new List<ResultSetData>();
+                int totalRowCount = 0;
+
+                do
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    if (reader.FieldCount == 0)
+                    {
+                        continue;
+                    }
+
+                    var columns = new List<QueryColumn>(reader.FieldCount);
+                    var usedFields = new HashSet<string>(StringComparer.Ordinal);
+
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        string rawName = reader.GetName(i);
+                        string displayName = string.IsNullOrEmpty(rawName) ? "(Sin nombre)" : rawName;
+                        string field = MakeUniqueFieldName(displayName, usedFields);
+                        string typeName = reader.GetFieldType(i)?.Name ?? "Object";
+                        columns.Add(new QueryColumn(displayName, field, typeName));
+                    }
+
+                    const int MaxRowsPerResultSet = 1_000;
+                    var rows = new List<Dictionary<string, object?>>();
+                    int resultSetRowCount = 0;
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        resultSetRowCount++;
+
+                        if (rows.Count < MaxRowsPerResultSet)
+                        {
+                            var rowDict = new Dictionary<string, object?>(columns.Count);
+                            for (int i = 0; i < columns.Count; i++)
+                            {
+                                object? val = reader.IsDBNull(i) ? DBNull.Value : reader.GetValue(i);
+                                rowDict[columns[i].Field] = SanitizeCellValue(val);
+                            }
+                            rows.Add(rowDict);
+                        }
+                    }
+
+                    totalRowCount += resultSetRowCount;
+                    resultSets.Add(new ResultSetData(resultSets.Count + 1, columns, rows, resultSetRowCount));
+                }
+                while (reader.NextResult());
+
+                int affected = reader.RecordsAffected;
+
+                sw.Stop();
+                bool isNonQuery = resultSets.Count == 0;
+                return new QueryResult(
+                    resultSets,
+                    totalRowCount,
+                    affected,
+                    sw.ElapsedMilliseconds,
+                    isNonQuery);
+            }
+            finally
+            {
+                lock (_commandLock)
+                {
+                    if (ReferenceEquals(_activeCommand, command))
+                    {
+                        _activeCommand = null;
+                    }
+                }
+            }
+        }, ct);
+    }
+
+    public async Task<(List<QueryColumn> Columns, List<object?[]> Rows)> ExecuteAllRowsCompactAsync(
+        ConnectionProfile profile,
+        string sql,
+        string? databaseName,
+        int resultSetIndex,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 0;
+
+            lock (_commandLock)
+            {
+                _activeCommand = command;
+            }
+
+            using var registration = ct.Register(() =>
+            {
+                try { command.Cancel(); } catch { }
+            });
+
+            try
+            {
+                using DbDataReader reader = command.ExecuteReader();
+                int currentResultSet = 0;
+
+                do
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (reader.FieldCount == 0)
+                    {
+                        continue;
+                    }
+
+                    currentResultSet++;
+                    if (currentResultSet < resultSetIndex)
+                    {
+                        continue;
+                    }
+
+                    var columns = new List<QueryColumn>(reader.FieldCount);
+                    var usedFields = new HashSet<string>(StringComparer.Ordinal);
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        string rawName = reader.GetName(i);
+                        string displayName = string.IsNullOrEmpty(rawName) ? "(Sin nombre)" : rawName;
+                        string field = MakeUniqueFieldName(displayName, usedFields);
+                        string typeName = reader.GetFieldType(i)?.Name ?? "Object";
+                        columns.Add(new QueryColumn(displayName, field, typeName));
+                    }
+
+                    var rows = new List<object?[]>();
+                    int colCount = columns.Count;
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var row = new object?[colCount];
+                        for (int i = 0; i < colCount; i++)
+                        {
+                            row[i] = reader.IsDBNull(i) ? null : SanitizeCellValue(reader.GetValue(i));
+                        }
+                        rows.Add(row);
+                    }
+
+                    return (columns, rows);
+                }
+                while (reader.NextResult());
+
+                return (new List<QueryColumn>(), new List<object?[]>());
+            }
+            finally
+            {
+                lock (_commandLock)
+                {
+                    if (ReferenceEquals(_activeCommand, command))
+                    {
+                        _activeCommand = null;
+                    }
+                }
+            }
+        }, ct);
+    }
+
+    public async Task<int> ExportAllRowsToCsvAsync(
+        ConnectionProfile profile,
+        string sql,
+        string? databaseName,
+        int resultSetIndex,
+        string filePath,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 0;
+
+            lock (_commandLock)
+            {
+                _activeCommand = command;
+            }
+
+            using var registration = ct.Register(() =>
+            {
+                try { command.Cancel(); } catch { }
+            });
+
+            try
+            {
+                using DbDataReader reader = command.ExecuteReader();
+                int currentResultSet = 0;
+
+                do
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (reader.FieldCount == 0)
+                    {
+                        continue;
+                    }
+
+                    currentResultSet++;
+                    if (currentResultSet < resultSetIndex)
+                    {
+                        continue;
+                    }
+
+                    using var writer = new StreamWriter(filePath, false, new UTF8Encoding(true));
+                    int colCount = reader.FieldCount;
+                    var headers = new string[colCount];
+                    for (int i = 0; i < colCount; i++)
+                    {
+                        string rawName = reader.GetName(i);
+                        headers[i] = EscapeCsvField(string.IsNullOrEmpty(rawName) ? "(Sin nombre)" : rawName);
+                    }
+                    writer.WriteLine(string.Join(",", headers));
+
+                    int rowCount = 0;
+                    var cells = new string[colCount];
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        for (int i = 0; i < colCount; i++)
+                        {
+                            object? val = reader.IsDBNull(i) ? null : SanitizeCellValue(reader.GetValue(i));
+                            cells[i] = EscapeCsvField(val?.ToString() ?? string.Empty);
+                        }
+                        writer.WriteLine(string.Join(",", cells));
+                        rowCount++;
+                    }
+
+                    return rowCount;
+                }
+                while (reader.NextResult());
+
+                return 0;
+            }
+            finally
+            {
+                lock (_commandLock)
+                {
+                    if (ReferenceEquals(_activeCommand, command))
+                    {
+                        _activeCommand = null;
+                    }
+                }
+            }
+        }, ct);
+    }
+
+    private static string EscapeCsvField(string value)
+    {
+        if (value.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0)
+        {
+            return "\"" + value.Replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
+    public async Task<string> GetServerVersionAsync(
+        ConnectionProfile profile,
+        string? databaseName = null,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT @@VERSION";
+            command.CommandTimeout = 10;
+            object? result = command.ExecuteScalar();
+            string raw = result?.ToString() ?? string.Empty;
+            int nl = raw.IndexOfAny(new[] { '\r', '\n' });
+            return nl > 0 ? raw[..nl].Trim() : raw.Trim();
+        }, ct);
+    }
+
+    public async Task<List<LinkedServerInfo>> LoadLinkedServersAsync(
+        ConnectionProfile profile,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            var list = new List<LinkedServerInfo>();
+            using DbConnection connection = OpenConnection(profile);
+            ct.ThrowIfCancellationRequested();
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = "EXEC sp_linkedservers";
+            command.CommandTimeout = 15;
+
+            using DbDataReader reader = command.ExecuteReader();
+            int nameIdx = -1, provIdx = -1, dsIdx = -1, catIdx = -1;
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                string col = reader.GetName(i);
+                if (col.Equals("SRV_NAME", StringComparison.OrdinalIgnoreCase)) nameIdx = i;
+                else if (col.Equals("SRV_PROVIDERNAME", StringComparison.OrdinalIgnoreCase)) provIdx = i;
+                else if (col.Equals("SRV_DATASOURCE", StringComparison.OrdinalIgnoreCase)) dsIdx = i;
+                else if (col.Equals("SRV_CAT", StringComparison.OrdinalIgnoreCase)) catIdx = i;
+            }
+
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                string name = nameIdx >= 0 && !reader.IsDBNull(nameIdx) ? reader.GetValue(nameIdx)?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                string provider = provIdx >= 0 && !reader.IsDBNull(provIdx) ? reader.GetValue(provIdx)?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                string dataSource = dsIdx >= 0 && !reader.IsDBNull(dsIdx) ? reader.GetValue(dsIdx)?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                string catalog = catIdx >= 0 && !reader.IsDBNull(catIdx) ? reader.GetValue(catIdx)?.ToString()?.Trim() ?? string.Empty : string.Empty;
+                list.Add(new LinkedServerInfo(name, provider, dataSource, catalog));
+            }
+
+            return list;
+        }, ct);
+    }
+
+    public async Task AddLinkedServerAsync(
+        ConnectionProfile profile,
+        string serverName,
+        string provider,
+        string dataSource,
+        string? catalog,
+        string? remoteUser,
+        string? remotePassword,
+        CancellationToken ct = default)
+    {
+        await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, "master");
+            ct.ThrowIfCancellationRequested();
+
+            static string Q(string s) => $"N'{s.Replace("'", "''")}'";
+
+            var sb = new StringBuilder();
+            sb.Append($"EXEC sp_addlinkedserver @server = {Q(serverName)}, @srvproduct = N'', @provider = {Q(provider)}, @datasrc = {Q(dataSource)}");
+            if (!string.IsNullOrWhiteSpace(catalog))
+            {
+                sb.Append($", @catalog = {Q(catalog)}");
+            }
+            sb.AppendLine(";");
+
+            if (!string.IsNullOrWhiteSpace(remoteUser))
+            {
+                sb.AppendLine($"EXEC sp_addlinkedsrvlogin @rmtsrvname = {Q(serverName)}, @useself = N'FALSE', @rmtuser = {Q(remoteUser)}, @rmtpassword = {Q(remotePassword ?? string.Empty)};");
+            }
+            else
+            {
+                sb.AppendLine($"EXEC sp_addlinkedsrvlogin @rmtsrvname = {Q(serverName)}, @useself = N'TRUE';");
+            }
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = sb.ToString();
+            command.CommandTimeout = 30;
+            command.ExecuteNonQuery();
+        }, ct);
+    }
+
+    public async Task DropLinkedServerAsync(
+        ConnectionProfile profile,
+        string serverName,
+        CancellationToken ct = default)
+    {
+        await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, "master");
+            ct.ThrowIfCancellationRequested();
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = $"EXEC sp_dropserver @server = N'{serverName.Replace("'", "''")}', @droplogins = 'droplogins';";
+            command.CommandTimeout = 30;
+            command.ExecuteNonQuery();
+        }, ct);
+    }
+
+    public async Task<List<object>> LoadLinkedServerTablesAsync(
+        ConnectionProfile profile,
+        string linkedServerName,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            var list = new List<object>();
+            using DbConnection connection = OpenConnection(profile);
+            ct.ThrowIfCancellationRequested();
+
+            using DbCommand command = connection.CreateCommand();
+            command.CommandText = $"EXEC sp_tables_ex @table_server = N'{linkedServerName.Replace("'", "''")}', @table_type = N'''TABLE'',''VIEW'''";
+            command.CommandTimeout = 20;
+
+            using DbDataReader reader = command.ExecuteReader();
+            int catIdx = -1, schIdx = -1, nameIdx = -1, typeIdx = -1;
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                string col = reader.GetName(i);
+                if (col.Equals("TABLE_CAT", StringComparison.OrdinalIgnoreCase)) catIdx = i;
+                else if (col.Equals("TABLE_SCHEM", StringComparison.OrdinalIgnoreCase)) schIdx = i;
+                else if (col.Equals("TABLE_NAME", StringComparison.OrdinalIgnoreCase)) nameIdx = i;
+                else if (col.Equals("TABLE_TYPE", StringComparison.OrdinalIgnoreCase)) typeIdx = i;
+            }
+
+            while (reader.Read() && list.Count < 400)
+            {
+                ct.ThrowIfCancellationRequested();
+                string name = nameIdx >= 0 && !reader.IsDBNull(nameIdx) ? reader.GetValue(nameIdx)?.ToString()?.Trim() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                string cat = catIdx >= 0 && !reader.IsDBNull(catIdx) ? reader.GetValue(catIdx)?.ToString()?.Trim() ?? "" : "";
+                string sch = schIdx >= 0 && !reader.IsDBNull(schIdx) ? reader.GetValue(schIdx)?.ToString()?.Trim() ?? "dbo" : "dbo";
+                if (string.IsNullOrWhiteSpace(sch)) sch = "dbo";
+                string type = typeIdx >= 0 && !reader.IsDBNull(typeIdx) ? reader.GetValue(typeIdx)?.ToString()?.Trim() ?? "TABLE" : "TABLE";
+
+                list.Add(new { catalog = cat, schema = sch, name, tableType = type });
+            }
+
+            return list;
+        }, ct);
+    }
+
+    private static string ProcessCrossServerImports(
+        DbConnection targetConnection,
+        ConnectionProfile targetProfile,
+        string sql,
+        IReadOnlyList<ConnectionProfile>? availableConnections,
+        CancellationToken ct)
+    {
+        if (availableConnections is null || !sql.Contains("@import", StringComparison.OrdinalIgnoreCase))
+        {
+            return sql;
+        }
+
+        var regex = new System.Text.RegularExpressions.Regex(
+            @"^\s*--\s*@import\s+(#[A-Za-z0-9_]+)\s+FROM\s+\[([^\]]+)\](?:\s+\[([^\]]+)\])?\s*\r?\n([\s\S]*?)^\s*--\s*@endimport\s*$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        var matches = regex.Matches(sql);
+        if (matches.Count == 0)
+        {
+            return sql;
+        }
+
+        bool targetIsModern = IsModernSqlServer(targetProfile, targetConnection);
+
+        foreach (System.Text.RegularExpressions.Match match in matches)
+        {
+            ct.ThrowIfCancellationRequested();
+            string tempTable = match.Groups[1].Value.Trim();
+            string connAlias = match.Groups[2].Value.Trim();
+            string? remoteDb = match.Groups[3].Success ? match.Groups[3].Value.Trim() : null;
+            string rawRemoteSql = match.Groups[4].Value;
+
+            // Strip optional leading "--" from each line inside the import block
+            string remoteSql = string.Join(Environment.NewLine,
+                rawRemoteSql.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None)
+                    .Select(line =>
+                    {
+                        string trimmed = line.TrimStart();
+                        return trimmed.StartsWith("--", StringComparison.Ordinal) ? trimmed[2..].TrimStart() : line;
+                    })).Trim();
+
+            ConnectionProfile? sourceProfile = availableConnections.FirstOrDefault(
+                c => string.Equals(c.Name, connAlias, StringComparison.OrdinalIgnoreCase));
+            if (sourceProfile is null)
+            {
+                throw new InvalidOperationException($"Cross-server @import: connection alias '[{connAlias}]' not found in saved connections.");
+            }
+
+            using DbConnection sourceConn = OpenConnection(sourceProfile, remoteDb);
+            using DbCommand sourceCmd = sourceConn.CreateCommand();
+            sourceCmd.CommandText = remoteSql;
+            sourceCmd.CommandTimeout = 0;
+
+            using DbDataReader reader = sourceCmd.ExecuteReader();
+            if (reader.FieldCount == 0)
+            {
+                continue;
+            }
+
+            var colDefs = new List<string>(reader.FieldCount);
+            var colNames = new List<string>(reader.FieldCount);
+            var dt = new DataTable();
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                string colName = string.IsNullOrWhiteSpace(reader.GetName(i)) ? $"Col{i + 1}" : reader.GetName(i);
+                Type colType = reader.GetFieldType(i) ?? typeof(string);
+                colNames.Add($"[{colName.Replace("]", "]]")}]");
+                colDefs.Add($"[{colName.Replace("]", "]]")}] {MapClrTypeToSqlType(colType, targetIsModern)} NULL");
+                dt.Columns.Add(colName, colType);
+            }
+
+            // Create temp table on target connection
+            using (DbCommand createCmd = targetConnection.CreateCommand())
+            {
+                createCmd.CommandText = $"IF OBJECT_ID('tempdb..{tempTable}') IS NOT NULL DROP TABLE {tempTable}; CREATE TABLE {tempTable} ({string.Join(", ", colDefs)});";
+                createCmd.ExecuteNonQuery();
+            }
+
+            if (targetConnection is SqlConnection targetSqlConn)
+            {
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var values = new object[reader.FieldCount];
+                    reader.GetValues(values);
+                    dt.Rows.Add(values);
+                }
+
+                if (dt.Rows.Count > 0)
+                {
+                    using var bulk = new SqlBulkCopy(targetSqlConn)
+                    {
+                        DestinationTableName = tempTable,
+                        BulkCopyTimeout = 0
+                    };
+                    bulk.WriteToServer(dt);
+                }
+            }
+            else
+            {
+                string colsJoined = string.Join(", ", colNames);
+                var batch = new StringBuilder();
+                int batchCount = 0;
+
+                void FlushBatch()
+                {
+                    if (batchCount == 0) return;
+                    using DbCommand insCmd = targetConnection.CreateCommand();
+                    insCmd.CommandText = batch.ToString();
+                    insCmd.CommandTimeout = 0;
+                    insCmd.ExecuteNonQuery();
+                    batch.Clear();
+                    batchCount = 0;
+                }
+
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var vals = new string[reader.FieldCount];
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        vals[i] = reader.IsDBNull(i) ? "NULL" : FormatSqlLiteral(reader.GetValue(i));
+                    }
+                    batch.AppendLine($"INSERT INTO {tempTable} ({colsJoined}) VALUES ({string.Join(", ", vals)});");
+                    batchCount++;
+                    if (batchCount >= 100) FlushBatch();
+                }
+                FlushBatch();
+            }
+        }
+
+        return regex.Replace(sql, string.Empty).Trim();
+    }
+
+    private static string MapClrTypeToSqlType(Type type, bool isModern)
+    {
+        if (type == typeof(int)) return "INT";
+        if (type == typeof(long)) return "BIGINT";
+        if (type == typeof(short)) return "SMALLINT";
+        if (type == typeof(byte)) return "TINYINT";
+        if (type == typeof(bool)) return "BIT";
+        if (type == typeof(decimal)) return "DECIMAL(18, 4)";
+        if (type == typeof(double) || type == typeof(float)) return "FLOAT";
+        if (type == typeof(DateTime)) return "DATETIME";
+        if (type == typeof(Guid)) return "UNIQUEIDENTIFIER";
+        return isModern ? "NVARCHAR(MAX)" : "VARCHAR(4000)";
+    }
+
+    private static string FormatSqlLiteral(object val)
+    {
+        return val switch
+        {
+            bool b => b ? "1" : "0",
+            byte or short or int or long or float or double or decimal => Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture) ?? "NULL",
+            DateTime dt => $"'{dt:yyyy-MM-ddTHH:mm:ss.fff}'",
+            _ => $"'{val.ToString()!.Replace("'", "''")}'"
+        };
+    }
+
+    public static List<OleDbErrorDetail> ExtractOleDbErrors(OleDbException ex)
+    {
+        var list = new List<OleDbErrorDetail>(ex.Errors.Count);
+        foreach (OleDbError err in ex.Errors)
+        {
+            list.Add(new OleDbErrorDetail(
+                err.Message,
+                err.SQLState ?? string.Empty,
+                err.NativeError,
+                err.Source ?? string.Empty));
+        }
+
+        if (list.Count == 0)
+        {
+            list.Add(new OleDbErrorDetail(ex.Message, string.Empty, ex.ErrorCode, ex.Source ?? string.Empty));
+        }
+
+        return list;
+    }
+
+    public static List<OleDbErrorDetail> ExtractSqlErrors(SqlException ex)
+    {
+        var list = new List<OleDbErrorDetail>(ex.Errors.Count);
+        foreach (SqlError err in ex.Errors)
+        {
+            list.Add(new OleDbErrorDetail(
+                err.Message,
+                $"Class {err.Class}, State {err.State}, Line {err.LineNumber}",
+                err.Number,
+                err.Source ?? "Microsoft.Data.SqlClient"));
+        }
+
+        if (list.Count == 0)
+        {
+            list.Add(new OleDbErrorDetail(ex.Message, string.Empty, ex.Number, ex.Source ?? "Microsoft.Data.SqlClient"));
+        }
+
+        return list;
+    }
+
+    private static string MakeUniqueFieldName(string baseName, HashSet<string> usedFields)
+    {
+        string candidate = baseName;
+        int suffix = 2;
+        while (!usedFields.Add(candidate))
+        {
+            candidate = $"{baseName}_{suffix}";
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private static object? SanitizeCellValue(object? val)
+    {
+        if (val is null || val == DBNull.Value)
+        {
+            return null;
+        }
+
+        return val switch
+        {
+            byte[] bytes => "0x" + Convert.ToHexString(bytes),
+            DateTime dt => dt.TimeOfDay == TimeSpan.Zero
+                ? dt.ToString("yyyy-MM-dd")
+                : dt.ToString("yyyy-MM-dd HH:mm:ss"),
+            DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss zzz"),
+            TimeSpan ts => ts.ToString(),
+            double d when double.IsNaN(d) || double.IsInfinity(d) => d.ToString(),
+            float f when float.IsNaN(f) || float.IsInfinity(f) => f.ToString(),
+            Guid g => g.ToString(),
+            _ => val
+        };
+    }
+}

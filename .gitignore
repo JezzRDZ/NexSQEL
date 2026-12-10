@@ -1,0 +1,48 @@
+# .NET / Visual Studio build outputs
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+
+# Inno Setup installer build outputs
+installer/output/
+*.exe
+*.msi
+
+# Local connection files & sensitive configs
+*.udl
+appsettings.Development.json
+*.local.json
+
+# OS & temporary files
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.log
+*.tmp
+
+# Craft Anything logs, records & working folders
+build-activity.log
+build-activity.old.log
+craft.json
+feed.json
+questions.json
+usage.json
+assets.json
+transcript.json
+extract-transcript.json
+agent-session.jsonl
+capture/
+inbox/
+investigation.cany/
+checks/
+reference/
+attachments/
+pinned/
+
