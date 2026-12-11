@@ -470,15 +470,18 @@ public sealed class SqlService
         string sql,
         string? databaseName,
         int resultSetIndex,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<ConnectionProfile>? availableConnections = null)
     {
         return await Task.Run(() =>
         {
             using DbConnection connection = OpenConnection(profile, databaseName);
             ct.ThrowIfCancellationRequested();
 
+            string effectiveSql = ProcessCrossServerImports(connection, profile, sql, availableConnections, ct);
+
             using DbCommand command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText = effectiveSql;
             command.CommandTimeout = 0;
 
             lock (_commandLock)
@@ -559,15 +562,18 @@ public sealed class SqlService
         string? databaseName,
         int resultSetIndex,
         string filePath,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<ConnectionProfile>? availableConnections = null)
     {
         return await Task.Run(() =>
         {
             using DbConnection connection = OpenConnection(profile, databaseName);
             ct.ThrowIfCancellationRequested();
 
+            string effectiveSql = ProcessCrossServerImports(connection, profile, sql, availableConnections, ct);
+
             using DbCommand command = connection.CreateCommand();
-            command.CommandText = sql;
+            command.CommandText = effectiveSql;
             command.CommandTimeout = 0;
 
             lock (_commandLock)
@@ -813,6 +819,11 @@ public sealed class SqlService
         }, ct);
     }
 
+    private sealed record CachedImportEntry(DataTable Table, DateTime ExpiresAtUtc);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedImportEntry> ImportCache = new();
+
+    public static void ClearImportCache() => ImportCache.Clear();
+
     private static string ProcessCrossServerImports(
         DbConnection targetConnection,
         ConnectionProfile targetProfile,
@@ -826,7 +837,7 @@ public sealed class SqlService
         }
 
         var regex = new System.Text.RegularExpressions.Regex(
-            @"^\s*--\s*@import\s+(#[A-Za-z0-9_]+)\s+FROM\s+\[([^\]]+)\](?:\s+\[([^\]]+)\])?\s*\r?\n([\s\S]*?)^\s*--\s*@endimport\s*$",
+            @"^\s*--\s*@import\s+(#[A-Za-z0-9_]+)\s+FROM\s+\[([^\]]+)\](?:\s+\[([^\]]+)\])?(?:\s+CACHE\s+(\d+)\s*([smhSMH]))?\s*\r?\n([\s\S]*?)^\s*--\s*@endimport\s*$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
 
         var matches = regex.Matches(sql);
@@ -843,7 +854,20 @@ public sealed class SqlService
             string tempTable = match.Groups[1].Value.Trim();
             string connAlias = match.Groups[2].Value.Trim();
             string? remoteDb = match.Groups[3].Success ? match.Groups[3].Value.Trim() : null;
-            string rawRemoteSql = match.Groups[4].Value;
+
+            TimeSpan? cacheTtl = null;
+            if (match.Groups[4].Success && int.TryParse(match.Groups[4].Value, out int cacheAmt) && cacheAmt > 0)
+            {
+                char unit = char.ToLowerInvariant(match.Groups[5].Value[0]);
+                cacheTtl = unit switch
+                {
+                    's' => TimeSpan.FromSeconds(cacheAmt),
+                    'h' => TimeSpan.FromHours(cacheAmt),
+                    _ => TimeSpan.FromMinutes(cacheAmt)
+                };
+            }
+
+            string rawRemoteSql = match.Groups[6].Value;
 
             // Strip optional leading "--" from each line inside the import block
             string remoteSql = string.Join(Environment.NewLine,
@@ -861,27 +885,58 @@ public sealed class SqlService
                 throw new InvalidOperationException($"Cross-server @import: connection alias '[{connAlias}]' not found in saved connections.");
             }
 
-            using DbConnection sourceConn = OpenConnection(sourceProfile, remoteDb);
-            using DbCommand sourceCmd = sourceConn.CreateCommand();
-            sourceCmd.CommandText = remoteSql;
-            sourceCmd.CommandTimeout = 0;
+            string cacheKey = $"{sourceProfile.Id}|{remoteDb ?? string.Empty}|{remoteSql}";
+            DataTable? dt = null;
 
-            using DbDataReader reader = sourceCmd.ExecuteReader();
-            if (reader.FieldCount == 0)
+            if (cacheTtl.HasValue &&
+                ImportCache.TryGetValue(cacheKey, out CachedImportEntry? cached) &&
+                cached.ExpiresAtUtc > DateTime.UtcNow)
             {
-                continue;
+                dt = cached.Table;
             }
 
-            var colDefs = new List<string>(reader.FieldCount);
-            var colNames = new List<string>(reader.FieldCount);
-            var dt = new DataTable();
-            for (int i = 0; i < reader.FieldCount; i++)
+            if (dt is null)
             {
-                string colName = string.IsNullOrWhiteSpace(reader.GetName(i)) ? $"Col{i + 1}" : reader.GetName(i);
-                Type colType = reader.GetFieldType(i) ?? typeof(string);
-                colNames.Add($"[{colName.Replace("]", "]]")}]");
-                colDefs.Add($"[{colName.Replace("]", "]]")}] {MapClrTypeToSqlType(colType, targetIsModern)} NULL");
-                dt.Columns.Add(colName, colType);
+                using DbConnection sourceConn = OpenConnection(sourceProfile, remoteDb);
+                using DbCommand sourceCmd = sourceConn.CreateCommand();
+                sourceCmd.CommandText = remoteSql;
+                sourceCmd.CommandTimeout = 0;
+
+                using DbDataReader reader = sourceCmd.ExecuteReader();
+                if (reader.FieldCount == 0)
+                {
+                    continue;
+                }
+
+                dt = new DataTable();
+                for (int i = 0; i < reader.FieldCount; i++)
+                {
+                    string colName = string.IsNullOrWhiteSpace(reader.GetName(i)) ? $"Col{i + 1}" : reader.GetName(i);
+                    Type colType = reader.GetFieldType(i) ?? typeof(string);
+                    dt.Columns.Add(colName, colType);
+                }
+
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var values = new object[reader.FieldCount];
+                    reader.GetValues(values);
+                    dt.Rows.Add(values);
+                }
+
+                if (cacheTtl.HasValue)
+                {
+                    ImportCache[cacheKey] = new CachedImportEntry(dt, DateTime.UtcNow.Add(cacheTtl.Value));
+                }
+            }
+
+            var colDefs = new List<string>(dt.Columns.Count);
+            var colNames = new List<string>(dt.Columns.Count);
+            foreach (DataColumn col in dt.Columns)
+            {
+                string escaped = $"[{col.ColumnName.Replace("]", "]]")}]";
+                colNames.Add(escaped);
+                colDefs.Add($"{escaped} {MapClrTypeToSqlType(col.DataType, targetIsModern)} NULL");
             }
 
             // Create temp table on target connection
@@ -893,14 +948,6 @@ public sealed class SqlService
 
             if (targetConnection is SqlConnection targetSqlConn)
             {
-                while (reader.Read())
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var values = new object[reader.FieldCount];
-                    reader.GetValues(values);
-                    dt.Rows.Add(values);
-                }
-
                 if (dt.Rows.Count > 0)
                 {
                     using var bulk = new SqlBulkCopy(targetSqlConn)
@@ -928,13 +975,14 @@ public sealed class SqlService
                     batchCount = 0;
                 }
 
-                while (reader.Read())
+                foreach (DataRow row in dt.Rows)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var vals = new string[reader.FieldCount];
-                    for (int i = 0; i < reader.FieldCount; i++)
+                    var vals = new string[dt.Columns.Count];
+                    for (int i = 0; i < dt.Columns.Count; i++)
                     {
-                        vals[i] = reader.IsDBNull(i) ? "NULL" : FormatSqlLiteral(reader.GetValue(i));
+                        object val = row[i];
+                        vals[i] = val is null || val == DBNull.Value ? "NULL" : FormatSqlLiteral(val);
                     }
                     batch.AppendLine($"INSERT INTO {tempTable} ({colsJoined}) VALUES ({string.Join(", ", vals)});");
                     batchCount++;

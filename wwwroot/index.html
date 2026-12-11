@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NexSQEL</title>
   <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.1/dist/css/tabulator_midnight.min.css" />
-  <link rel="stylesheet" href="styles.css?v=106" />
+  <link rel="stylesheet" href="styles.css?v=112" />
 </head>
 <body>
   <div id="app">
@@ -246,34 +246,52 @@
                 </svg>
                 <span>Text</span>
               </button>
+              <button id="btn-mode-chart" class="seg-btn" title="Visualize results as chart">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <line x1="18" x2="18" y1="20" y2="10"></line>
+                  <line x1="12" x2="12" y1="20" y2="4"></line>
+                  <line x1="6" x2="6" y1="20" y2="14"></line>
+                </svg>
+                <span>Chart</span>
+              </button>
             </div>
             <div class="toolbar-sep"></div>
-            <button id="btn-copy-no-headers" class="secondary-btn" disabled title="Copy results without headers (TSV)">
-              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
-                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
-              </svg>
-              <span>Copy</span>
-            </button>
-            <button id="btn-copy-with-headers" class="secondary-btn" disabled title="Copy results with headers (TSV)">
-              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect>
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
-                <path d="M12 11h4"></path>
-                <path d="M12 16h4"></path>
-                <path d="M8 11h.01"></path>
-                <path d="M8 16h.01"></path>
-              </svg>
-              <span>Copy w/ Headers</span>
-            </button>
-            <button id="btn-export-csv" class="secondary-btn" disabled title="Export results to CSV">
-              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" x2="12" y1="15" y2="3"></line>
-              </svg>
-              <span>Export CSV</span>
-            </button>
+            <div class="dropdown-wrap">
+              <button id="btn-results-export-menu" class="secondary-btn" disabled title="Copy or export results">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                </svg>
+                <span>Copy / Export</span>
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div id="results-export-dropdown" class="toolbar-dropdown hidden" role="menu">
+                <button id="btn-copy-no-headers" class="context-menu-item" disabled>
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>
+                  <span>Copy (TSV)</span>
+                </button>
+                <button id="btn-copy-with-headers" class="context-menu-item" disabled>
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"></path></svg>
+                  <span>Copy with Headers</span>
+                </button>
+                <div class="context-menu-sep"></div>
+                <button id="btn-copy-insert" class="context-menu-item" disabled>
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+                  <span>Copy as SQL INSERT</span>
+                </button>
+                <button id="btn-copy-json" class="context-menu-item" disabled>
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"></path><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"></path></svg>
+                  <span>Copy as JSON</span>
+                </button>
+                <div class="context-menu-sep"></div>
+                <button id="btn-export-csv" class="context-menu-item" disabled>
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" x2="12" y1="15" y2="3"></line></svg>
+                  <span>Export to CSV...</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -297,6 +315,27 @@
           </div>
           <div id="results-grid" class="hidden"></div>
           <textarea id="results-text" class="results-text hidden" readonly spellcheck="false"></textarea>
+          <div id="results-chart" class="results-chart hidden">
+            <div class="chart-toolbar">
+              <label class="chart-ctl">Type
+                <select id="chart-type-select" class="chart-select">
+                  <option value="bar">Bar</option>
+                  <option value="line">Line</option>
+                  <option value="pie">Pie</option>
+                </select>
+              </label>
+              <label class="chart-ctl">X Axis
+                <select id="chart-x-select" class="chart-select"></select>
+              </label>
+              <label class="chart-ctl">Y Axis
+                <select id="chart-y-select" class="chart-select"></select>
+              </label>
+              <button id="btn-chart-download" class="secondary-btn" title="Download chart as PNG">Download PNG</button>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="results-chart-canvas"></canvas>
+            </div>
+          </div>
           <div id="error-panel" class="error-panel hidden"></div>
         </div>
       </section>
@@ -371,6 +410,10 @@
     <button id="ctx-select-all" class="context-menu-item">
       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="m9 12 2 2 4-4"></path></svg>
       <span>Select All</span>
+    </button>
+    <button id="ctx-diff-results" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5"></path><path d="M8 21H3v-5"></path><path d="M21 3l-7 7"></path><path d="M3 21l7-7"></path></svg>
+      <span>Compare Results (Diff)...</span>
     </button>
     <div class="context-menu-sep"></div>
     <button id="ctx-view-all-grid" class="context-menu-item">
@@ -449,6 +492,46 @@
 
   <script src="https://unpkg.com/tabulator-tables@6.3.1/dist/js/tabulator.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.52.2/min/vs/loader.min.js"></script>
-  <script src="app.js?v=106"></script>
+  <div id="diff-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <span class="modal-title">Compare Results (Diff)</span>
+        <button id="btn-diff-close" class="icon-btn" title="Close">&#x2715;</button>
+      </div>
+      <div class="diff-controls">
+        <label class="chart-ctl">Left (Base)
+          <select id="diff-tab-a" class="chart-select"></select>
+        </label>
+        <label class="chart-ctl">Right (Target)
+          <select id="diff-tab-b" class="chart-select"></select>
+        </label>
+        <label class="chart-ctl">Key Column
+          <select id="diff-key-col" class="chart-select"></select>
+        </label>
+        <label class="diff-only-toggle">
+          <input type="checkbox" id="diff-only-changes" checked /> Only differences
+        </label>
+        <button id="btn-diff-run" class="primary-btn">Compare</button>
+      </div>
+      <div id="diff-summary" class="diff-summary"></div>
+      <div id="diff-table-wrap" class="diff-table-wrap"></div>
+    </div>
+  </div>
+
+  <div id="cell-inspector-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <span id="cell-inspector-title" class="modal-title">Cell Inspector</span>
+        <div class="cell-inspector-actions">
+          <span id="cell-inspector-meta" class="meta-item"></span>
+          <button id="btn-cell-copy" class="secondary-btn">Copy</button>
+          <button id="btn-cell-close" class="icon-btn" title="Close">&#x2715;</button>
+        </div>
+      </div>
+      <pre id="cell-inspector-content" class="cell-inspector-content"></pre>
+    </div>
+  </div>
+
+  <script src="app.js?v=112"></script>
 </body>
 </html>

@@ -1082,7 +1082,7 @@ public sealed class MainForm : Form
         try
         {
             var (columns, rows) = await _sqlService.ExecuteAllRowsCompactAsync(
-                _activeProfile, _lastExecutedSql, _selectedDatabase, resultSetIndex, ct);
+                _activeProfile, _lastExecutedSql, _selectedDatabase, resultSetIndex, ct, _config.RecentConnections);
 
             if (columns.Count == 0)
             {
@@ -1228,7 +1228,7 @@ public sealed class MainForm : Form
                 $"NexSQEL_AllRows_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
 
             int count = await _sqlService.ExportAllRowsToCsvAsync(
-                _activeProfile, _lastExecutedSql, _selectedDatabase, resultSetIndex, filePath, ct);
+                _activeProfile, _lastExecutedSql, _selectedDatabase, resultSetIndex, filePath, ct, _config.RecentConnections);
 
             SetStatus($"Exported {count:N0} rows to Excel", SuccessStatusColor);
             Process.Start(new ProcessStartInfo(filePath)

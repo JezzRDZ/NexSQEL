@@ -2539,3 +2539,190 @@ body.theme-monokai-red .tabulator-row.tabulator-selected .null-val {
 body.theme-light .ai-md-code {
   color: var(--accent);
 }
+
+
+/* Instant Chart View */
+.results-chart {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-root);
+}
+
+.chart-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-header);
+}
+
+.chart-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.chart-select {
+  background: var(--bg-input);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+.chart-select:focus {
+  border-color: var(--accent);
+}
+
+.chart-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  position: relative;
+}
+
+#results-chart-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Diff & Cell Inspector Modals */
+.modal-card-wide {
+  width: min(980px, 92vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diff-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.diff-only-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.diff-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.diff-badge-added { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+.diff-badge-removed { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+.diff-badge-changed { background: rgba(245, 158, 11, 0.18); color: #fbbf24; }
+.diff-badge-same { background: var(--bg-surface); color: var(--text-secondary); }
+
+.diff-table-wrap {
+  flex: 1;
+  min-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.diff-table th, .diff-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.diff-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-header);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.diff-row-added { background: rgba(16, 185, 129, 0.10); }
+.diff-row-removed { background: rgba(239, 68, 68, 0.10); }
+.diff-row-changed { background: rgba(245, 158, 11, 0.08); }
+.diff-cell-changed { background: rgba(245, 158, 11, 0.24); font-weight: 600; }
+
+.cell-inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cell-inspector-content {
+  margin: 0;
+  flex: 1;
+  min-height: 220px;
+  max-height: 66vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-root);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+
+/* Toolbar Dropdown Menu */
+.dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.toolbar-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  min-width: 185px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popIn 0.12s var(--ease-smooth);
+}

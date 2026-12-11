@@ -27,8 +27,8 @@ Need to join a table from a **SQL Server 7.0** instance with a **SQL Server 2019
 NexSQEL's `@import` directive fetches the remote result set from any saved connection and materializes it as a local temporary table (`#TempTable`) on the active server before running your main query:
 
 ```sql
--- Pull data from a legacy or remote server into a local #temp table
--- @import [LegacyServer7].[OldDB] AS #RemoteData
+-- Pull data from a legacy or remote server into a local #temp table (with optional in-memory cache)
+-- @import #RemoteData FROM [LegacyServer7] [OldDB] CACHE 10m
 -- SELECT ID, Code, Description FROM LegacyTable WHERE Active = 1
 -- @endimport
 
@@ -44,8 +44,8 @@ ORDER BY m.OrderID DESC;
 ```
 
 - Works across **different SQL Server versions** (e.g., SQL 7.0 ↔ SQL 2019/2022).
-- Requires **zero server-side Linked Server setup**.
-- Also supports native **Linked Servers** directly in the schema tree with autocomplete.
+- Optional **`CACHE <n><s|m|h>`** directive reuses remote results in memory across re-runs without hitting the remote server again.
+- Requires **zero server-side Linked Server setup** (and also supports native **Linked Servers** in the schema tree with autocomplete).
 
 ---
 
@@ -54,10 +54,11 @@ ORDER BY m.OrderID DESC;
 - **Legacy & Modern Connectivity:** Connect via standard SQL Server credentials (`SqlClient`) or `.udl` (OLE-DB) files, with custom aliases, default databases, and quick editing of saved connections.
 - **Per-Tab Connection & Database Memory:** Each query tab remembers its own server and database. Switch freely between tabs targeting different servers/databases without re-selecting them manually.
 - **Modern SQL Editor (Monaco):** T-SQL syntax highlighting, schema-aware autocomplete (tables, views, columns, and Linked Servers), adjustable font size, drag & drop tab reordering, and independent result-pane resizing per tab.
-- **Fast Results & Large Dataset Handling:** Paginated/safe result rendering to prevent memory overflows, global `Ctrl + F` search across all result sets, one-click **Open in Excel**, and CSV export.
+- **Fast Results & Large Dataset Handling:** Paginated/safe result rendering to prevent memory overflows, global `Ctrl + F` search across all result sets, one-click **Open in Excel**, **Copy / Export** menu (TSV, SQL `INSERT`, JSON, CSV), and **Cell Inspector** (double-click any cell for formatted JSON/XML/full text).
+- **Instant Charts & Result Diff:** Visualize query results directly as **Bar, Line, or Pie** charts with PNG export, or right-click results to **Compare Results (Diff)** between two tabs side by side.
 - **Schema Explorer:** Browse Tables, Views, System Tables, System Views, and Linked Servers with instant filtering, Collapse All, and right-click quick queries (`TOP 100`, `COUNT(*)`, `All Columns`, `Excel`).
 - **Built-in AI SQL Assistant:** Supports Gemini, Claude, and a free out-of-the-box provider. Automatically adapts SQL suggestions to the active SQL Server version, renders rich Markdown, streams responses, and saves conversation history with AI-generated titles.
-- **Customizable UI:** **Light**, **Dark**, and **Monokai** themes, dynamic Accent Colors, matching Windows title bar (DWM), and automatic window size/position persistence.
+- **Customizable UI & Auto-Updates:** **Light**, **Dark**, and **Monokai** themes, dynamic Accent Colors, matching Windows title bar (DWM), automatic window size/position persistence, and built-in **GitHub Releases auto-updater**.
 
 ---
 
