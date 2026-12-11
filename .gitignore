@@ -10,8 +10,8 @@ publish/
 .vs/
 .vscode/
 
-# Inno Setup installer build outputs
-installer/output/
+# Inno Setup installer
+installer/
 *.exe
 *.msi
 

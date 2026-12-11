@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NexSQEL</title>
   <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.1/dist/css/tabulator_midnight.min.css" />
-  <link rel="stylesheet" href="styles.css?v=114" />
+  <link rel="stylesheet" href="styles.css?v=116" />
 </head>
 <body>
   <div id="app">
@@ -518,20 +518,16 @@
     </div>
   </div>
 
-  <div id="cell-inspector-modal" class="modal-backdrop hidden">
-    <div class="modal-card modal-card-wide">
-      <div class="modal-header">
-        <span id="cell-inspector-title" class="modal-title">Cell Inspector</span>
-        <div class="cell-inspector-actions">
-          <span id="cell-inspector-meta" class="meta-item"></span>
-          <button id="btn-cell-copy" class="secondary-btn">Copy</button>
-          <button id="btn-cell-close" class="icon-btn" title="Close">&#x2715;</button>
-        </div>
-      </div>
-      <pre id="cell-inspector-content" class="cell-inspector-content"></pre>
+  <div id="cell-inspector-popover" class="cell-popover hidden" role="dialog" aria-label="Cell Inspector">
+    <div class="cell-popover-bar">
+      <span id="cell-inspector-title" class="cell-popover-title">Cell Inspector</span>
+      <span id="cell-inspector-meta" class="cell-popover-meta"></span>
+      <button id="btn-cell-copy" class="cell-popover-btn" title="Copy">Copy</button>
+      <button id="btn-cell-close" class="cell-popover-btn cell-popover-close" title="Close (Esc)">&#x2715;</button>
     </div>
+    <pre id="cell-inspector-content" class="cell-popover-content"></pre>
   </div>
 
-  <script src="app.js?v=114"></script>
+  <script src="app.js?v=116"></script>
 </body>
 </html>

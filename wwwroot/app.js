@@ -135,7 +135,7 @@
     btnDiffRun: document.getElementById("btn-diff-run"),
     diffSummary: document.getElementById("diff-summary"),
     diffTableWrap: document.getElementById("diff-table-wrap"),
-    cellInspectorModal: document.getElementById("cell-inspector-modal"),
+    cellInspectorPopover: document.getElementById("cell-inspector-popover"),
     cellInspectorTitle: document.getElementById("cell-inspector-title"),
     cellInspectorMeta: document.getElementById("cell-inspector-meta"),
     cellInspectorContent: document.getElementById("cell-inspector-content"),
@@ -1752,7 +1752,7 @@
       headerSort: true,
       minWidth: 90,
       cellClick: () => clearAllSelectedOnDataInteraction(),
-      cellDblClick: (_e, cell) => openCellInspector(col.name, cell.getValue()),
+      cellDblClick: (_e, cell) => openCellInspector(col.name, cell.getValue(), cell.getElement(), col.dataType),
       formatter: (cell) => {
         const val = cell.getValue();
         if (val === null || val === undefined) {
@@ -2722,10 +2722,24 @@
     }
     if (dom.btnCopyInsert) dom.btnCopyInsert.addEventListener("click", () => copyResultsAsInsert());
     if (dom.btnCopyJson) dom.btnCopyJson.addEventListener("click", () => copyResultsAsJson());
-    if (dom.btnCellClose) dom.btnCellClose.addEventListener("click", () => dom.cellInspectorModal.classList.add("hidden"));
+    if (dom.btnCellClose) dom.btnCellClose.addEventListener("click", () => closeCellInspector());
     if (dom.btnCellCopy) {
       dom.btnCellCopy.addEventListener("click", () => {
         postToHost("copyToClipboard", { text: dom.cellInspectorContent.textContent || "" });
+      });
+    }
+    if (dom.cellInspectorPopover) {
+      dom.cellInspectorPopover.addEventListener("mousedown", (e) => e.stopPropagation());
+      document.addEventListener("mousedown", (e) => {
+        if (!dom.cellInspectorPopover.classList.contains("hidden") &&
+            !dom.cellInspectorPopover.contains(e.target)) {
+          closeCellInspector();
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && !dom.cellInspectorPopover.classList.contains("hidden")) {
+          closeCellInspector();
+        }
       });
     }
     dom.btnCopyNoHeaders.addEventListener("click", () => copyResults(false, dom.btnCopyNoHeaders));
@@ -3913,29 +3927,103 @@
     return formatted.trim();
   }
 
-  function openCellInspector(colName, rawVal) {
-    if (!dom.cellInspectorModal) return;
+  function closeCellInspector() {
+    if (dom.cellInspectorPopover) {
+      dom.cellInspectorPopover.classList.add("hidden");
+    }
+  }
+
+  function formatFriendlyDataType(rawType) {
+    if (!rawType) return "string";
+    const t = String(rawType).trim().toLowerCase();
+    const map = {
+      "int32": "int",
+      "int64": "bigint",
+      "int16": "smallint",
+      "byte": "tinyint",
+      "decimal": "decimal",
+      "double": "float",
+      "single": "real",
+      "boolean": "bit",
+      "guid": "uniqueidentifier",
+      "datetime": "datetime",
+      "datetimeoffset": "datetimeoffset",
+      "timespan": "time",
+      "byte[]": "varbinary",
+      "string": "string"
+    };
+    return map[t] || t;
+  }
+
+  function openCellInspector(colName, rawVal, anchorEl, colDataType) {
+    if (!dom.cellInspectorPopover) return;
     const isNull = rawVal === null || rawVal === undefined;
     let text = isNull ? "NULL" : String(rawVal);
-    let formatTag = isNull ? "NULL" : "Text";
+    let typeLabel = formatFriendlyDataType(colDataType);
 
     if (!isNull) {
       const trimmed = text.trim();
       if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
         try {
           text = JSON.stringify(JSON.parse(trimmed), null, 2);
-          formatTag = "JSON";
+          typeLabel = `${typeLabel} (JSON)`;
         } catch { /* keep raw */ }
       } else if (trimmed.startsWith("<") && trimmed.endsWith(">")) {
         text = prettyFormatXml(trimmed);
-        formatTag = "XML";
+        typeLabel = `${typeLabel} (XML)`;
       }
     }
 
-    dom.cellInspectorTitle.textContent = `Cell Inspector — ${colName}`;
-    dom.cellInspectorMeta.textContent = `${formatTag} · ${text.length.toLocaleString()} chars`;
+    dom.cellInspectorTitle.textContent = colName;
+    dom.cellInspectorMeta.textContent = isNull
+      ? `${typeLabel} · NULL`
+      : `${typeLabel} · ${text.length.toLocaleString()} chars`;
     dom.cellInspectorContent.textContent = text;
-    dom.cellInspectorModal.classList.remove("hidden");
+
+    const pop = dom.cellInspectorPopover;
+    pop.style.visibility = "hidden";
+    pop.classList.remove("hidden");
+
+    const margin = 12;
+    const gap = 6;
+    const popRect = pop.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = margin;
+    let top = margin;
+
+    if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+      const cellRect = anchorEl.getBoundingClientRect();
+      left = cellRect.left;
+      if (left + popRect.width > vw - margin) {
+        left = vw - popRect.width - margin;
+      }
+      if (left < margin) {
+        left = margin;
+      }
+
+      const spaceBelow = vh - cellRect.bottom - margin;
+      const spaceAbove = cellRect.top - margin;
+      if (spaceBelow >= popRect.height + gap || spaceBelow >= spaceAbove) {
+        top = cellRect.bottom + gap;
+      } else {
+        top = cellRect.top - popRect.height - gap;
+      }
+      if (top + popRect.height > vh - margin) {
+        top = vh - popRect.height - margin;
+      }
+      if (top < margin) {
+        top = margin;
+      }
+    } else {
+      left = Math.max(margin, (vw - popRect.width) / 2);
+      top = Math.max(margin, (vh - popRect.height) / 2);
+    }
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    pop.style.visibility = "";
   }
 
   // =========================================================================
