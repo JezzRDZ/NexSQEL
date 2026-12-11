@@ -33,21 +33,21 @@ public sealed class SqlConnectionDialog : Form
 
     public ConnectionProfile? ResultProfile { get; private set; }
 
-    public SqlConnectionDialog(SqlService sqlService, ConnectionProfile? initialProfile = null, bool isDark = true, bool isEditing = false)
+    public SqlConnectionDialog(SqlService sqlService, ConnectionProfile? initialProfile = null, bool isDark = true, bool isEditing = false, bool isMonokai = false, Color? accentColor = null)
     {
         _sqlService = sqlService;
         _isDark = isDark;
         _editingId = isEditing ? initialProfile?.Id : null;
 
-        Color bg = _isDark ? Color.FromArgb(20, 23, 32) : Color.FromArgb(248, 250, 252);
-        Color headerBg = _isDark ? Color.FromArgb(24, 28, 40) : Color.White;
-        Color border = _isDark ? Color.FromArgb(38, 44, 61) : Color.FromArgb(226, 232, 240);
-        Color fg = _isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
-        Color mutedFg = _isDark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(100, 116, 139);
-        Color accent = _isDark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235);
-        Color accentBorder = _isDark ? Color.FromArgb(96, 165, 250) : Color.FromArgb(29, 78, 216);
-        Color neutralBg = _isDark ? Color.FromArgb(29, 34, 48) : Color.White;
-        Color neutralBorder = _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225);
+        Color bg = isMonokai ? Color.FromArgb(39, 40, 34) : _isDark ? Color.FromArgb(20, 23, 32) : Color.FromArgb(248, 250, 252);
+        Color headerBg = isMonokai ? Color.FromArgb(30, 31, 28) : _isDark ? Color.FromArgb(24, 28, 40) : Color.White;
+        Color border = isMonokai ? Color.FromArgb(62, 61, 50) : _isDark ? Color.FromArgb(38, 44, 61) : Color.FromArgb(226, 232, 240);
+        Color fg = isMonokai ? Color.FromArgb(241, 241, 235) : _isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
+        Color mutedFg = isMonokai ? Color.FromArgb(156, 155, 138) : _isDark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(100, 116, 139);
+        Color accent = accentColor ?? (_isDark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235));
+        Color accentBorder = ControlPaint.Light(accent, 0.15f);
+        Color neutralBg = isMonokai ? Color.FromArgb(47, 48, 42) : _isDark ? Color.FromArgb(29, 34, 48) : Color.White;
+        Color neutralBorder = isMonokai ? Color.FromArgb(74, 73, 60) : _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225);
 
         Text = isEditing ? "Edit SQL Server Connection" : "SQL Server Connection";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -162,7 +162,7 @@ public sealed class SqlConnectionDialog : Form
         {
             Location = new Point(labelX, y),
             Size = new Size(430, 44),
-            BackColor = _isDark ? Color.FromArgb(26, 31, 44) : Color.FromArgb(241, 245, 249),
+            BackColor = isMonokai ? Color.FromArgb(47, 48, 42) : _isDark ? Color.FromArgb(26, 31, 44) : Color.FromArgb(241, 245, 249),
             Padding = new Padding(12, 6, 12, 6)
         };
         _statusBanner.Paint += (_, e) =>

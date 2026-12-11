@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Data.OleDb;
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using LegacySqlClient.Models;
 using Microsoft.Data.SqlClient;
 
@@ -1091,6 +1092,228 @@ public sealed class SqlService
             float f when float.IsNaN(f) || float.IsInfinity(f) => f.ToString(),
             Guid g => g.ToString(),
             _ => val
+        };
+    }
+
+    public async Task<TableEditMetadata> GetTableEditMetadataAsync(
+        ConnectionProfile profile,
+        string? databaseName,
+        string schemaName,
+        string tableName,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            string safeSchema = string.IsNullOrWhiteSpace(schemaName) ? "dbo" : schemaName.Trim();
+            string safeTable = tableName.Trim();
+            string escSchema = safeSchema.Replace("'", "''");
+            string escTable = safeTable.Replace("'", "''");
+
+            var pks = new List<string>();
+            var identities = new List<string>();
+
+            // Primary keys (compatible with SQL Server 7.0 through 2022+)
+            try
+            {
+                using DbCommand pkCmd = connection.CreateCommand();
+                pkCmd.CommandText = $@"
+SELECT kcu.COLUMN_NAME
+FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+INNER JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+    ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+   AND tc.TABLE_NAME = kcu.TABLE_NAME
+   AND tc.TABLE_SCHEMA = kcu.TABLE_SCHEMA
+WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+  AND tc.TABLE_SCHEMA = '{escSchema}'
+  AND tc.TABLE_NAME = '{escTable}'
+ORDER BY kcu.ORDINAL_POSITION";
+                using DbDataReader reader = pkCmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0))
+                    {
+                        pks.Add(reader.GetString(0));
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback for very old SQL 7 schemas if INFORMATION_SCHEMA fails
+            }
+
+            // Identity / computed / timestamp columns (compatible with SQL Server 7.0+)
+            try
+            {
+                using DbCommand idCmd = connection.CreateCommand();
+                idCmd.CommandText = $@"
+SELECT c.name
+FROM syscolumns c
+INNER JOIN sysobjects o ON c.id = o.id
+WHERE o.name = '{escTable}'
+  AND (COLUMNPROPERTY(o.id, c.name, 'IsIdentity') = 1
+       OR COLUMNPROPERTY(o.id, c.name, 'IsComputed') = 1
+       OR c.xtype = 189)";
+                using DbDataReader reader = idCmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0))
+                    {
+                        identities.Add(reader.GetString(0));
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore if metadata query fails
+            }
+
+            return new TableEditMetadata(safeSchema, safeTable, pks, identities);
+        }, ct);
+    }
+
+    public async Task<TableEditResult> ApplyTableEditsAsync(
+        ConnectionProfile profile,
+        string? databaseName,
+        TableEditRequest request,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            if (string.IsNullOrWhiteSpace(request.TableName) || request.Changes.Count == 0)
+            {
+                return new TableEditResult(true, 0, null);
+            }
+
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            ct.ThrowIfCancellationRequested();
+
+            bool isSqlClient = connection is SqlConnection;
+            string safeSchema = string.IsNullOrWhiteSpace(request.SchemaName) ? "dbo" : request.SchemaName.Trim();
+            string qualifiedTable = $"[{safeSchema.Replace("]", "]]")}].[{request.TableName.Replace("]", "]]")}]";
+            var identitySet = new HashSet<string>(request.IdentityColumns ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            var pkList = request.PrimaryKeys ?? new List<string>();
+
+            using DbTransaction tx = connection.BeginTransaction();
+            int totalAffected = 0;
+
+            try
+            {
+                foreach (TableEditRowChange change in request.Changes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string action = (change.Action ?? string.Empty).Trim().ToLowerInvariant();
+                    using DbCommand cmd = connection.CreateCommand();
+                    cmd.Transaction = tx;
+                    cmd.CommandTimeout = 0;
+                    int paramIdx = 0;
+
+                    string AddParam(object? val)
+                    {
+                        DbParameter p = cmd.CreateParameter();
+                        string pName = isSqlClient ? $"@p{paramIdx}" : $"?";
+                        p.ParameterName = isSqlClient ? pName : $"p{paramIdx}";
+                        p.Value = val ?? DBNull.Value;
+                        cmd.Parameters.Add(p);
+                        paramIdx++;
+                        return pName;
+                    }
+
+                    if (action == "insert")
+                    {
+                        var cols = new List<string>();
+                        var vals = new List<string>();
+                        foreach (var kv in change.NewValues)
+                        {
+                            if (identitySet.Contains(kv.Key)) continue;
+                            cols.Add($"[{kv.Key.Replace("]", "]]")}]");
+                            vals.Add(AddParam(ConvertJsonElement(kv.Value)));
+                        }
+                        if (cols.Count == 0) continue;
+                        cmd.CommandText = $"INSERT INTO {qualifiedTable} ({string.Join(", ", cols)}) VALUES ({string.Join(", ", vals)});";
+                        totalAffected += cmd.ExecuteNonQuery();
+                    }
+                    else if (action == "update")
+                    {
+                        var setClauses = new List<string>();
+                        foreach (var kv in change.NewValues)
+                        {
+                            if (identitySet.Contains(kv.Key)) continue;
+                            string colEsc = $"[{kv.Key.Replace("]", "]]")}]";
+                            setClauses.Add($"{colEsc} = {AddParam(ConvertJsonElement(kv.Value))}");
+                        }
+                        if (setClauses.Count == 0) continue;
+
+                        string whereClause = BuildWhereClause(pkList, change.OriginalValues, AddParam);
+                        string prefix = pkList.Count == 0 ? "SET ROWCOUNT 1; " : string.Empty;
+                        string suffix = pkList.Count == 0 ? "; SET ROWCOUNT 0;" : ";";
+                        cmd.CommandText = $"{prefix}UPDATE {qualifiedTable} SET {string.Join(", ", setClauses)} WHERE {whereClause}{suffix}";
+                        totalAffected += cmd.ExecuteNonQuery();
+                    }
+                    else if (action == "delete")
+                    {
+                        string whereClause = BuildWhereClause(pkList, change.OriginalValues, AddParam);
+                        string prefix = pkList.Count == 0 ? "SET ROWCOUNT 1; " : string.Empty;
+                        string suffix = pkList.Count == 0 ? "; SET ROWCOUNT 0;" : ";";
+                        cmd.CommandText = $"{prefix}DELETE FROM {qualifiedTable} WHERE {whereClause}{suffix}";
+                        totalAffected += cmd.ExecuteNonQuery();
+                    }
+                }
+
+                tx.Commit();
+                return new TableEditResult(true, totalAffected, null);
+            }
+            catch (Exception ex)
+            {
+                try { tx.Rollback(); } catch { /* ignore rollback error */ }
+                return new TableEditResult(false, 0, ex.Message);
+            }
+        }, ct);
+    }
+
+    private static string BuildWhereClause(
+        List<string> pkList,
+        Dictionary<string, JsonElement> originalValues,
+        Func<object?, string> addParam)
+    {
+        var keys = pkList.Count > 0
+            ? pkList.Where(k => originalValues.ContainsKey(k)).ToList()
+            : originalValues.Keys.ToList();
+
+        if (keys.Count == 0)
+        {
+            throw new InvalidOperationException("Cannot build WHERE clause: no key or original values provided.");
+        }
+
+        var parts = new List<string>(keys.Count);
+        foreach (string key in keys)
+        {
+            string colEsc = $"[{key.Replace("]", "]]")}]";
+            object? val = ConvertJsonElement(originalValues[key]);
+            if (val is null || val == DBNull.Value)
+            {
+                parts.Add($"{colEsc} IS NULL");
+            }
+            else
+            {
+                parts.Add($"{colEsc} = {addParam(val)}");
+            }
+        }
+        return string.Join(" AND ", parts);
+    }
+
+    private static object? ConvertJsonElement(JsonElement el)
+    {
+        return el.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number => el.TryGetInt64(out long l) ? l : el.GetDecimal(),
+            JsonValueKind.String => el.GetString(),
+            _ => el.GetRawText()
         };
     }
 }

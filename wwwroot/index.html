@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NexSQEL</title>
   <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.1/dist/css/tabulator_midnight.min.css" />
-  <link rel="stylesheet" href="styles.css?v=116" />
+  <link rel="stylesheet" href="styles.css?v=122" />
 </head>
 <body>
   <div id="app">
@@ -256,6 +256,13 @@
               </button>
             </div>
             <div class="toolbar-sep"></div>
+            <button id="btn-toggle-edit-mode" class="secondary-btn hidden" title="Toggle inline grid editing for this table">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+              </svg>
+              <span>Edit</span>
+            </button>
             <div class="dropdown-wrap">
               <button id="btn-results-export-menu" class="secondary-btn" disabled title="Copy or export results">
                 <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -312,6 +319,17 @@
             <button id="btn-find-prev" class="icon-btn" title="Previous match (Shift+Enter)">&#x25B2;</button>
             <button id="btn-find-next" class="icon-btn" title="Next match (Enter)">&#x25BC;</button>
             <button id="btn-find-close" class="icon-btn" title="Close (Esc)">&#x2715;</button>
+          </div>
+          <div id="edit-mode-bar" class="edit-mode-bar hidden">
+            <span id="edit-mode-info" class="edit-mode-info">Edit Mode</span>
+            <div class="edit-mode-actions">
+              <button id="btn-edit-add-row" class="secondary-btn">+ Add Row</button>
+              <button id="btn-edit-del-row" class="secondary-btn">Delete Row</button>
+              <button id="btn-edit-preview" class="secondary-btn" disabled>Preview SQL</button>
+              <button id="btn-edit-save" class="primary-btn" disabled>Save Changes</button>
+              <button id="btn-edit-discard" class="secondary-btn" disabled>Discard</button>
+              <button id="btn-edit-exit" class="icon-btn" title="Exit Edit Mode">&#x2715;</button>
+            </div>
           </div>
           <div id="results-grid" class="hidden"></div>
           <textarea id="results-text" class="results-text hidden" readonly spellcheck="false"></textarea>
@@ -452,6 +470,11 @@
       <span>SELECT &lt;all columns&gt;</span>
     </button>
     <div class="context-menu-sep"></div>
+    <button id="tctx-edit-200" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+      <span>Edit Top 200 Rows</span>
+    </button>
+    <div class="context-menu-sep"></div>
     <button id="tctx-excel-1000" class="context-menu-item">
       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M8 13h2M14 13h2M8 17h2M14 17h2"></path></svg>
       <span>Open top 1,000 rows in Excel</span>
@@ -528,6 +551,16 @@
     <pre id="cell-inspector-content" class="cell-popover-content"></pre>
   </div>
 
-  <script src="app.js?v=116"></script>
+  <div id="edit-sql-preview-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <span class="modal-title">SQL Preview (Pending Changes)</span>
+        <button id="btn-edit-preview-close" class="icon-btn" title="Close">&#x2715;</button>
+      </div>
+      <pre id="edit-sql-preview-content" class="cell-inspector-content"></pre>
+    </div>
+  </div>
+
+  <script src="app.js?v=122"></script>
 </body>
 </html>

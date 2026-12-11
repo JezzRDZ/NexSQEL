@@ -109,6 +109,19 @@
     btnModeGrid: document.getElementById("btn-mode-grid"),
     btnModeText: document.getElementById("btn-mode-text"),
     btnModeChart: document.getElementById("btn-mode-chart"),
+    btnToggleEditMode: document.getElementById("btn-toggle-edit-mode"),
+    editModeBar: document.getElementById("edit-mode-bar"),
+    editModeInfo: document.getElementById("edit-mode-info"),
+    btnEditAddRow: document.getElementById("btn-edit-add-row"),
+    btnEditDelRow: document.getElementById("btn-edit-del-row"),
+    btnEditPreview: document.getElementById("btn-edit-preview"),
+    btnEditSave: document.getElementById("btn-edit-save"),
+    btnEditDiscard: document.getElementById("btn-edit-discard"),
+    btnEditExit: document.getElementById("btn-edit-exit"),
+    tctxEdit200: document.getElementById("tctx-edit-200"),
+    editSqlPreviewModal: document.getElementById("edit-sql-preview-modal"),
+    editSqlPreviewContent: document.getElementById("edit-sql-preview-content"),
+    btnEditPreviewClose: document.getElementById("btn-edit-preview-close"),
     btnDiffResults: document.getElementById("ctx-diff-results"),
     btnResultsExportMenu: document.getElementById("btn-results-export-menu"),
     resultsExportDropdown: document.getElementById("results-export-dropdown"),
@@ -838,6 +851,8 @@
     dom.resultsGrid.classList.add("hidden");
     dom.resultsText.classList.add("hidden");
     if (dom.resultsChart) dom.resultsChart.classList.add("hidden");
+    if (dom.editModeBar) dom.editModeBar.classList.add("hidden");
+    if (dom.btnToggleEditMode) dom.btnToggleEditMode.classList.add("hidden");
     dom.resultsText.value = "";
     dom.emptyResults.classList.remove("hidden");
     dom.emptyResults.innerHTML = `
@@ -875,7 +890,8 @@
       lastError: null,
       connectionId: resolvedConnId,
       connectionLabel: resolvedConnLabel,
-      database: resolvedDb
+      database: resolvedDb,
+      resultsMode: resultsMode || "grid"
     };
 
     tabs.push(tab);
@@ -900,6 +916,8 @@
     }
 
     setActiveQueryName(target.savedQueryName);
+    resultsMode = target.resultsMode || "grid";
+    applyResultsModeUi();
     renderTabs();
 
     // Restore this tab's saved connection and database if different from active context
@@ -1441,6 +1459,10 @@
 
   function setResultsMode(mode) {
     resultsMode = (mode === "text" || mode === "chart") ? mode : "grid";
+    const activeTab = getActiveTab();
+    if (activeTab) {
+      activeTab.resultsMode = resultsMode;
+    }
     localStorage.setItem("legacySqlClient.resultsMode", resultsMode);
     applyResultsModeUi();
     if (lastQueryResult && !isQueryRunning) {
@@ -1672,8 +1694,8 @@
   }
 
   function openTableQuickQuery(table, sql, autoExecute) {
-    if (!table) return;
-    createTab({ title: table.name, sql });
+    if (!table) return null;
+    const tab = createTab({ title: table.name, sql });
     if (autoExecute) {
       executeCurrentSql();
     } else if (editor) {
@@ -1685,6 +1707,7 @@
         editor.focus();
       }
     }
+    return tab;
   }
 
   function collapseAllSchemaNodes() {
@@ -1746,24 +1769,44 @@
       }
     };
 
-    const dataColumns = rs.columns.map((col) => ({
-      title: col.name,
-      field: col.field,
-      headerSort: true,
-      minWidth: 90,
-      cellClick: () => clearAllSelectedOnDataInteraction(),
-      cellDblClick: (_e, cell) => openCellInspector(col.name, cell.getValue(), cell.getElement(), col.dataType),
-      formatter: (cell) => {
-        const val = cell.getValue();
-        if (val === null || val === undefined) {
-          return '<span class="null-val">NULL</span>';
+    const activeTab = getActiveTab();
+    const editEnabled = index === 0 && Boolean(activeTab && activeTab.editState && activeTab.editState.enabled);
+    const identitySet = new Set(
+      (editEnabled && Array.isArray(activeTab.editState.identityColumns) ? activeTab.editState.identityColumns : [])
+        .map(c => c.toLowerCase())
+    );
+
+    const gridData = editEnabled
+      ? prepareEditRows(activeTab, rs)
+      : rs.rows;
+
+    const dataColumns = rs.columns.map((col) => {
+      const isIdentity = identitySet.has((col.name || "").toLowerCase());
+      return {
+        title: col.name,
+        field: col.field,
+        headerSort: true,
+        minWidth: 90,
+        editor: editEnabled && !isIdentity ? "input" : false,
+        cellClick: () => clearAllSelectedOnDataInteraction(),
+        cellDblClick: editEnabled
+          ? undefined
+          : (_e, cell) => openCellInspector(col.name, cell.getValue(), cell.getElement(), col.dataType),
+        cellEdited: editEnabled
+          ? (cell) => handleEditCellChanged(activeTab, rs, cell, col)
+          : undefined,
+        formatter: (cell) => {
+          const val = cell.getValue();
+          if (val === null || val === undefined) {
+            return '<span class="null-val">NULL</span>';
+          }
+          return escapeHtml(val);
         }
-        return escapeHtml(val);
-      }
-    }));
+      };
+    });
 
     const instance = new Tabulator(targetElement, {
-      data: rs.rows,
+      data: gridData,
       columns: [rowNumColumn, ...dataColumns],
       height: heightValue,
       layout: "fitDataStretch",
@@ -1844,6 +1887,7 @@
     if (dom.resultsChart) dom.resultsChart.classList.add("hidden");
     dom.resultsText.value = "";
     dom.resultsGrid.classList.remove("hidden");
+    syncEditModeUiForActiveTab(resultSets);
 
     if (resultSets.length === 1) {
       createTabulatorForResultSet(dom.resultsGrid, resultSets[0], 0, "100%");
@@ -1960,6 +2004,8 @@
     dom.resultsGrid.classList.add("hidden");
     dom.resultsText.classList.add("hidden");
     if (dom.resultsChart) dom.resultsChart.classList.add("hidden");
+    if (dom.editModeBar) dom.editModeBar.classList.add("hidden");
+    if (dom.btnToggleEditMode) dom.btnToggleEditMode.classList.add("hidden");
     dom.resultsText.value = "";
     dom.errorPanel.classList.remove("hidden");
 
@@ -2543,6 +2589,18 @@
           }
           break;
 
+        case "tableEditMetadataLoaded":
+          if (msg.payload) {
+            handleTableEditMetadataLoaded(msg.payload);
+          }
+          break;
+
+        case "tableEditsApplied":
+          if (msg.payload) {
+            handleTableEditsApplied(msg.payload);
+          }
+          break;
+
         case "aiConfigChanged":
           if (msg.payload) {
             updateAiConfigUi(msg.payload);
@@ -2795,6 +2853,36 @@
       }
     });
 
+    if (dom.tctxEdit200) {
+      dom.tctxEdit200.addEventListener("click", () => {
+        hideContextMenu();
+        if (!contextMenuTable) return;
+        const schema = contextMenuTable.schemaName || "dbo";
+        const table = contextMenuTable.name;
+        const tab = openTableQuickQuery(
+          contextMenuTable,
+          `SELECT TOP 200 *\nFROM ${formatQualifiedTable(contextMenuTable)}\n-- WHERE ...\n-- ORDER BY ...\n`,
+          false
+        );
+        if (tab) {
+          tab.editState = createInitialEditState(schema, table, true);
+          postToHost("getTableEditMetadata", { schema, table });
+          executeCurrentSql();
+        }
+      });
+    }
+    if (dom.btnToggleEditMode) {
+      dom.btnToggleEditMode.addEventListener("click", () => toggleEditModeForActiveTab());
+    }
+    if (dom.btnEditAddRow) dom.btnEditAddRow.addEventListener("click", () => addNewEditRow());
+    if (dom.btnEditDelRow) dom.btnEditDelRow.addEventListener("click", () => markSelectedRowsDeleted());
+    if (dom.btnEditPreview) dom.btnEditPreview.addEventListener("click", () => openEditSqlPreview());
+    if (dom.btnEditSave) dom.btnEditSave.addEventListener("click", () => savePendingTableEdits());
+    if (dom.btnEditDiscard) dom.btnEditDiscard.addEventListener("click", () => discardPendingTableEdits());
+    if (dom.btnEditExit) dom.btnEditExit.addEventListener("click", () => exitEditModeForActiveTab());
+    if (dom.btnEditPreviewClose) {
+      dom.btnEditPreviewClose.addEventListener("click", () => dom.editSqlPreviewModal.classList.add("hidden"));
+    }
     dom.tctxTop100.addEventListener("click", () => {
       hideContextMenu();
       if (!contextMenuTable) return;
@@ -4071,6 +4159,344 @@
       return obj;
     });
     postToHost("copyToClipboard", { text: JSON.stringify(objects, null, 2) });
+  }
+
+  // =========================================================================
+  // Direct Grid Editing (Edit Data) with WHERE / ORDER BY support
+  // =========================================================================
+  function createInitialEditState(schema, table, enabled) {
+    return {
+      enabled: Boolean(enabled),
+      schema: schema || "dbo",
+      table: table || "",
+      primaryKeys: [],
+      identityColumns: [],
+      metadataLoaded: false,
+      originalRows: new Map(),
+      modifiedMap: new Map(),
+      insertedRows: new Map(),
+      deletedIds: new Set(),
+      nextNewRowId: 1
+    };
+  }
+
+  function detectEditableTableFromSql(sql) {
+    if (!sql) return null;
+    const cleaned = sql
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(/--[^\r\n]*/g, " ")
+      .trim();
+    if (!/^SELECT\b/i.test(cleaned)) return null;
+    if (/\b(JOIN|GROUP\s+BY|UNION|INTERSECT|EXCEPT|INTO)\b/i.test(cleaned)) return null;
+
+    const fromMatch = cleaned.match(/\bFROM\s+(?:\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*))(?:\s*\.\s*(?:\[([^\]]+)\]|([A-Za-z_][A-Za-z0-9_]*)))?/i);
+    if (!fromMatch) return null;
+
+    const part1 = fromMatch[1] || fromMatch[2];
+    const part2 = fromMatch[3] || fromMatch[4];
+    if (part2) {
+      return { schema: part1, table: part2 };
+    }
+    return { schema: "dbo", table: part1 };
+  }
+
+  function prepareEditRows(tab, rs) {
+    const st = tab.editState;
+    st.originalRows.clear();
+    st.modifiedMap.clear();
+    st.insertedRows.clear();
+    st.deletedIds.clear();
+    st.nextNewRowId = 1;
+
+    return (rs.rows || []).map((row, idx) => {
+      const editRowId = `r_${idx}`;
+      const copy = { ...row, __editRowId: editRowId };
+      const origByName = {};
+      for (const c of (rs.columns || [])) {
+        origByName[c.name] = row[c.field] ?? null;
+      }
+      st.originalRows.set(editRowId, origByName);
+      return copy;
+    });
+  }
+
+  function syncEditModeUiForActiveTab(resultSets) {
+    const tab = getActiveTab();
+    if (!tab || !dom.btnToggleEditMode || !dom.editModeBar) return;
+
+    const sql = tab.model ? tab.model.getValue() : "";
+    const detected = detectEditableTableFromSql(sql);
+
+    if (resultSets.length === 1 && (detected || (tab.editState && tab.editState.table))) {
+      dom.btnToggleEditMode.classList.remove("hidden");
+      const isEnabled = Boolean(tab.editState && tab.editState.enabled);
+      dom.btnToggleEditMode.classList.toggle("btn-edit-active", isEnabled);
+      if (isEnabled) {
+        dom.editModeBar.classList.remove("hidden");
+        updateEditModeBarSummary(tab);
+      } else {
+        dom.editModeBar.classList.add("hidden");
+      }
+    } else {
+      dom.btnToggleEditMode.classList.add("hidden");
+      dom.editModeBar.classList.add("hidden");
+    }
+  }
+
+  function getPendingEditCount(tab) {
+    if (!tab || !tab.editState) return 0;
+    const st = tab.editState;
+    return st.modifiedMap.size + st.insertedRows.size + st.deletedIds.size;
+  }
+
+  function updateEditModeBarSummary(tab) {
+    if (!tab || !tab.editState || !dom.editModeInfo) return;
+    const st = tab.editState;
+    const pkText = st.primaryKeys.length > 0
+      ? `PK: ${st.primaryKeys.join(", ")}`
+      : (st.metadataLoaded ? "No PK (row-match)" : "Loading PK...");
+    dom.editModeInfo.textContent = `Edit Mode · [${st.schema}].[${st.table}] (${pkText})`;
+
+    const count = getPendingEditCount(tab);
+    dom.btnEditSave.textContent = count > 0 ? `Save Changes (${count})` : "Save Changes";
+    dom.btnEditSave.disabled = count === 0;
+    dom.btnEditPreview.disabled = count === 0;
+    dom.btnEditDiscard.disabled = count === 0;
+  }
+
+  function toggleEditModeForActiveTab() {
+    const tab = getActiveTab();
+    if (!tab || !lastQueryResult) return;
+
+    if (tab.editState && tab.editState.enabled) {
+      exitEditModeForActiveTab();
+      return;
+    }
+
+    const sql = tab.model ? tab.model.getValue() : "";
+    const detected = detectEditableTableFromSql(sql);
+    const schema = (tab.editState && tab.editState.schema) || (detected && detected.schema) || "dbo";
+    const table = (tab.editState && tab.editState.table) || (detected && detected.table) || "";
+    if (!table) return;
+
+    tab.editState = createInitialEditState(schema, table, true);
+    postToHost("getTableEditMetadata", { schema, table });
+    renderQueryResultView(lastQueryResult);
+  }
+
+  function exitEditModeForActiveTab() {
+    const tab = getActiveTab();
+    if (!tab || !tab.editState) return;
+    tab.editState.enabled = false;
+    if (lastQueryResult) {
+      renderQueryResultView(lastQueryResult);
+    }
+  }
+
+  function handleTableEditMetadataLoaded(meta) {
+    const tab = getActiveTab();
+    if (!tab || !tab.editState) return;
+    tab.editState.schema = meta.schemaName || tab.editState.schema;
+    tab.editState.table = meta.tableName || tab.editState.table;
+    tab.editState.primaryKeys = Array.isArray(meta.primaryKeys) ? meta.primaryKeys : [];
+    tab.editState.identityColumns = Array.isArray(meta.identityColumns) ? meta.identityColumns : [];
+    tab.editState.metadataLoaded = true;
+    updateEditModeBarSummary(tab);
+    if (tab.editState.enabled && lastQueryResult && !isQueryRunning) {
+      renderQueryResultView(lastQueryResult);
+    }
+  }
+
+  function handleEditCellChanged(tab, rs, cell, col) {
+    if (!tab || !tab.editState || !tab.editState.enabled) return;
+    const st = tab.editState;
+    const rowData = cell.getRow().getData();
+    const rowId = rowData.__editRowId;
+    if (!rowId) return;
+
+    let newVal = cell.getValue();
+    if (typeof newVal === "string" && newVal.trim().toUpperCase() === "NULL") {
+      newVal = null;
+      cell.setValue(null, true);
+    }
+
+    if (st.insertedRows.has(rowId)) {
+      const ins = st.insertedRows.get(rowId);
+      ins[col.name] = newVal;
+    } else {
+      const orig = st.originalRows.get(rowId) || {};
+      const origVal = orig[col.name] ?? null;
+      let mod = st.modifiedMap.get(rowId);
+      if (String(newVal ?? "") === String(origVal ?? "")) {
+        if (mod) {
+          delete mod[col.name];
+          if (Object.keys(mod).length === 0) st.modifiedMap.delete(rowId);
+        }
+        cell.getElement().classList.remove("edit-cell-modified");
+      } else {
+        if (!mod) {
+          mod = {};
+          st.modifiedMap.set(rowId, mod);
+        }
+        mod[col.name] = newVal;
+        cell.getElement().classList.add("edit-cell-modified");
+      }
+    }
+    updateEditModeBarSummary(tab);
+  }
+
+  function addNewEditRow() {
+    const tab = getActiveTab();
+    const inst = tabulatorInstances[0];
+    const rs = lastQueryResult?.resultSets?.[0];
+    if (!tab || !tab.editState || !tab.editState.enabled || !inst || !rs) return;
+
+    const st = tab.editState;
+    const rowId = `new_${st.nextNewRowId++}`;
+    const newRowData = { __editRowId: rowId };
+    const newValuesByName = {};
+    for (const c of (rs.columns || [])) {
+      newRowData[c.field] = null;
+      newValuesByName[c.name] = null;
+    }
+    st.insertedRows.set(rowId, newValuesByName);
+    inst.addRow(newRowData, true).then((rowComp) => {
+      if (rowComp && rowComp.getElement()) {
+        rowComp.getElement().classList.add("edit-row-new");
+      }
+    });
+    updateEditModeBarSummary(tab);
+  }
+
+  function markSelectedRowsDeleted() {
+    const tab = getActiveTab();
+    const inst = tabulatorInstances[0];
+    if (!tab || !tab.editState || !tab.editState.enabled || !inst) return;
+    const st = tab.editState;
+    const selectedRows = inst.getSelectedRows();
+    if (!selectedRows || selectedRows.length === 0) return;
+
+    for (const rowComp of selectedRows) {
+      const data = rowComp.getData();
+      const rowId = data.__editRowId;
+      if (!rowId) continue;
+      if (st.insertedRows.has(rowId)) {
+        st.insertedRows.delete(rowId);
+        rowComp.delete();
+      } else if (st.deletedIds.has(rowId)) {
+        st.deletedIds.delete(rowId);
+        rowComp.getElement().classList.remove("edit-row-deleted");
+      } else {
+        st.deletedIds.add(rowId);
+        st.modifiedMap.delete(rowId);
+        rowComp.getElement().classList.add("edit-row-deleted");
+      }
+    }
+    updateEditModeBarSummary(tab);
+  }
+
+  function buildTableEditPayload(tab) {
+    const st = tab.editState;
+    const changes = [];
+
+    for (const [, newVals] of st.insertedRows.entries()) {
+      changes.push({ action: "insert", originalValues: {}, newValues: newVals });
+    }
+    for (const [rowId, modVals] of st.modifiedMap.entries()) {
+      if (st.deletedIds.has(rowId)) continue;
+      changes.push({
+        action: "update",
+        originalValues: st.originalRows.get(rowId) || {},
+        newValues: modVals
+      });
+    }
+    for (const rowId of st.deletedIds.values()) {
+      changes.push({
+        action: "delete",
+        originalValues: st.originalRows.get(rowId) || {},
+        newValues: {}
+      });
+    }
+
+    return {
+      schemaName: st.schema,
+      tableName: st.table,
+      primaryKeys: st.primaryKeys,
+      identityColumns: st.identityColumns,
+      changes
+    };
+  }
+
+  function formatPreviewSqlLiteral(v) {
+    if (v === null || v === undefined) return "NULL";
+    if (typeof v === "number") return String(v);
+    if (typeof v === "boolean") return v ? "1" : "0";
+    return `N'${String(v).replace(/'/g, "''")}'`;
+  }
+
+  function openEditSqlPreview() {
+    const tab = getActiveTab();
+    if (!tab || !tab.editState || !dom.editSqlPreviewModal) return;
+    const payload = buildTableEditPayload(tab);
+    const tbl = `[${payload.schemaName}].[${payload.tableName}]`;
+    const idSet = new Set((payload.identityColumns || []).map(c => c.toLowerCase()));
+    const lines = ["BEGIN TRANSACTION;"];
+
+    for (const ch of payload.changes) {
+      if (ch.action === "insert") {
+        const entries = Object.entries(ch.newValues).filter(([k]) => !idSet.has(k.toLowerCase()));
+        const cols = entries.map(([k]) => `[${k}]`).join(", ");
+        const vals = entries.map(([, v]) => formatPreviewSqlLiteral(v)).join(", ");
+        lines.push(`INSERT INTO ${tbl} (${cols}) VALUES (${vals});`);
+      } else if (ch.action === "update") {
+        const sets = Object.entries(ch.newValues)
+          .filter(([k]) => !idSet.has(k.toLowerCase()))
+          .map(([k, v]) => `[${k}] = ${formatPreviewSqlLiteral(v)}`)
+          .join(", ");
+        const keys = payload.primaryKeys.length > 0 ? payload.primaryKeys : Object.keys(ch.originalValues);
+        const where = keys.map(k => ch.originalValues[k] === null || ch.originalValues[k] === undefined
+          ? `[${k}] IS NULL`
+          : `[${k}] = ${formatPreviewSqlLiteral(ch.originalValues[k])}`).join(" AND ");
+        lines.push(`UPDATE ${tbl} SET ${sets} WHERE ${where};`);
+      } else if (ch.action === "delete") {
+        const keys = payload.primaryKeys.length > 0 ? payload.primaryKeys : Object.keys(ch.originalValues);
+        const where = keys.map(k => ch.originalValues[k] === null || ch.originalValues[k] === undefined
+          ? `[${k}] IS NULL`
+          : `[${k}] = ${formatPreviewSqlLiteral(ch.originalValues[k])}`).join(" AND ");
+        lines.push(`DELETE FROM ${tbl} WHERE ${where};`);
+      }
+    }
+    lines.push("COMMIT TRANSACTION;");
+    dom.editSqlPreviewContent.textContent = lines.join("\n");
+    dom.editSqlPreviewModal.classList.remove("hidden");
+  }
+
+  function savePendingTableEdits() {
+    const tab = getActiveTab();
+    if (!tab || !tab.editState || getPendingEditCount(tab) === 0) return;
+    const payload = buildTableEditPayload(tab);
+    dom.btnEditSave.disabled = true;
+    postToHost("applyTableEdits", payload);
+  }
+
+  function discardPendingTableEdits() {
+    const tab = getActiveTab();
+    if (!tab || !tab.editState || !lastQueryResult) return;
+    renderQueryResultView(lastQueryResult);
+  }
+
+  function handleTableEditsApplied(res) {
+    const tab = getActiveTab();
+    if (!res.success) {
+      if (tab) updateEditModeBarSummary(tab);
+      showErrorView({
+        message: res.error || "Failed to save table edits.",
+        errors: [],
+        elapsedMs: 0
+      });
+      return;
+    }
+    executeCurrentSql();
   }
 
   bootstrap();

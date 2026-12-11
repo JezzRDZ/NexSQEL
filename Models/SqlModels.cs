@@ -51,3 +51,28 @@ public sealed class WebMessage
     public string Type { get; set; } = string.Empty;
     public JsonElement? Payload { get; set; }
 }
+
+
+public sealed record TableEditMetadata(
+    string SchemaName,
+    string TableName,
+    List<string> PrimaryKeys,
+    List<string> IdentityColumns);
+
+public sealed class TableEditRowChange
+{
+    public string Action { get; set; } = string.Empty; // "update" | "insert" | "delete"
+    public Dictionary<string, JsonElement> OriginalValues { get; set; } = new();
+    public Dictionary<string, JsonElement> NewValues { get; set; } = new();
+}
+
+public sealed class TableEditRequest
+{
+    public string SchemaName { get; set; } = "dbo";
+    public string TableName { get; set; } = string.Empty;
+    public List<string> PrimaryKeys { get; set; } = new();
+    public List<string> IdentityColumns { get; set; } = new();
+    public List<TableEditRowChange> Changes { get; set; } = new();
+}
+
+public sealed record TableEditResult(bool Success, int RowsAffected, string? Error);

@@ -654,6 +654,63 @@ public sealed class MainForm : Form
                     }
                     break;
 
+                case "getTableEditMetadata":
+                    if (message.Payload.HasValue && IsActiveProfileValid() && _activeProfile is not null)
+                    {
+                        string schema = message.Payload.Value.TryGetProperty("schema", out var schProp)
+                            ? (schProp.GetString() ?? "dbo")
+                            : "dbo";
+                        string table = message.Payload.Value.TryGetProperty("table", out var tblProp)
+                            ? (tblProp.GetString() ?? string.Empty)
+                            : string.Empty;
+                        if (!string.IsNullOrWhiteSpace(table))
+                        {
+                            try
+                            {
+                                var meta = await _sqlService.GetTableEditMetadataAsync(_activeProfile, _selectedDatabase, schema, table);
+                                PostMessage("tableEditMetadataLoaded", meta);
+                            }
+                            catch (Exception ex)
+                            {
+                                PostMessage("tableEditError", new { error = ex.Message });
+                            }
+                        }
+                    }
+                    break;
+
+                case "applyTableEdits":
+                    if (message.Payload.HasValue && IsActiveProfileValid() && _activeProfile is not null)
+                    {
+                        var editReq = JsonSerializer.Deserialize<TableEditRequest>(message.Payload.Value.GetRawText(), JsonOptions);
+                        if (editReq is not null)
+                        {
+                            CancellationToken ct = BeginOperation("Saving table edits...");
+                            try
+                            {
+                                var editRes = await _sqlService.ApplyTableEditsAsync(_activeProfile, _selectedDatabase, editReq, ct);
+                                if (editRes.Success)
+                                {
+                                    SetStatus($"Saved changes ({editRes.RowsAffected} rows affected)", SuccessStatusColor);
+                                }
+                                else
+                                {
+                                    SetStatus("Error saving changes", ErrorStatusColor);
+                                }
+                                PostMessage("tableEditsApplied", editRes);
+                            }
+                            catch (Exception ex)
+                            {
+                                SetStatus("Error saving changes", ErrorStatusColor);
+                                PostMessage("tableEditsApplied", new TableEditResult(false, 0, ex.Message));
+                            }
+                            finally
+                            {
+                                EndOperation();
+                            }
+                        }
+                    }
+                    break;
+
                 case "openAiSettings":
                     OpenAiSettingsDialog();
                     break;
@@ -757,7 +814,9 @@ public sealed class MainForm : Form
 
         if (_activeProfile.Kind == ConnectionKind.SqlClient)
         {
-            using var dialog = new SqlConnectionDialog(_sqlService, _activeProfile, IsDarkTheme, isEditing: true);
+            bool isMonokai = string.Equals(NormalizedTheme, "monokai", StringComparison.OrdinalIgnoreCase);
+            var (accentBg, _) = GetAccentColors(NormalizedTheme, NormalizedAccent);
+            using var dialog = new SqlConnectionDialog(_sqlService, _activeProfile, IsDarkTheme, isEditing: true, isMonokai: isMonokai, accentColor: accentBg);
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultProfile is null)
             {
                 return;
@@ -782,7 +841,9 @@ public sealed class MainForm : Form
             ? _activeProfile
             : null;
 
-        using var dialog = new SqlConnectionDialog(_sqlService, seed, IsDarkTheme);
+        bool isMonokai = string.Equals(NormalizedTheme, "monokai", StringComparison.OrdinalIgnoreCase);
+        var (accentBg, _) = GetAccentColors(NormalizedTheme, NormalizedAccent);
+        using var dialog = new SqlConnectionDialog(_sqlService, seed, IsDarkTheme, isEditing: false, isMonokai: isMonokai, accentColor: accentBg);
         if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultProfile is null)
         {
             return;
@@ -1093,13 +1154,21 @@ public sealed class MainForm : Form
             SetStatus($"Loaded {rows.Count:N0} rows in virtual grid", SuccessStatusColor);
 
             bool isDark = IsDarkTheme;
-            Color bg = isDark ? Color.FromArgb(15, 17, 23) : Color.White;
-            Color altBg = isDark ? Color.FromArgb(20, 23, 32) : Color.FromArgb(248, 250, 252);
-            Color fg = isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
-            Color headerBg = isDark ? Color.FromArgb(23, 27, 38) : Color.FromArgb(241, 245, 249);
-            Color gridColor = isDark ? Color.FromArgb(38, 44, 61) : Color.FromArgb(226, 232, 240);
-            Color barBg = isDark ? Color.FromArgb(19, 22, 30) : Color.FromArgb(244, 246, 250);
-            Color mutedFg = isDark ? Color.FromArgb(154, 164, 184) : Color.FromArgb(71, 85, 105);
+            bool isMonokai = string.Equals(NormalizedTheme, "monokai", StringComparison.OrdinalIgnoreCase);
+            var (accentBg, _) = GetAccentColors(NormalizedTheme, NormalizedAccent);
+            Color bg = isMonokai ? Color.FromArgb(39, 40, 34) : isDark ? Color.FromArgb(15, 17, 23) : Color.White;
+            Color altBg = isMonokai ? Color.FromArgb(45, 46, 39) : isDark ? Color.FromArgb(20, 23, 32) : Color.FromArgb(248, 250, 252);
+            Color fg = isMonokai ? Color.FromArgb(241, 241, 235) : isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
+            Color headerBg = isMonokai ? Color.FromArgb(30, 31, 28) : isDark ? Color.FromArgb(23, 27, 38) : Color.FromArgb(241, 245, 249);
+            Color gridColor = isMonokai ? Color.FromArgb(62, 61, 50) : isDark ? Color.FromArgb(38, 44, 61) : Color.FromArgb(226, 232, 240);
+            Color barBg = isMonokai ? Color.FromArgb(34, 35, 30) : isDark ? Color.FromArgb(19, 22, 30) : Color.FromArgb(244, 246, 250);
+            Color mutedFg = isMonokai ? Color.FromArgb(156, 155, 138) : isDark ? Color.FromArgb(154, 164, 184) : Color.FromArgb(71, 85, 105);
+            Color selBg = isDark
+                ? Color.FromArgb(
+                    (int)(bg.R + (accentBg.R - bg.R) * 0.35),
+                    (int)(bg.G + (accentBg.G - bg.G) * 0.35),
+                    (int)(bg.B + (accentBg.B - bg.B) * 0.35))
+                : Color.FromArgb(219, 234, 254);
 
             var gridForm = new Form
             {
@@ -1159,7 +1228,7 @@ public sealed class MainForm : Form
                     BackColor = bg,
                     ForeColor = fg,
                     Padding = new Padding(8, 2, 8, 2),
-                    SelectionBackColor = isDark ? Color.FromArgb(37, 68, 122) : Color.FromArgb(219, 234, 254),
+                    SelectionBackColor = selBg,
                     SelectionForeColor = isDark ? Color.White : Color.FromArgb(15, 23, 42),
                     Font = new Font("Cascadia Code", 9f)
                 },
@@ -2133,7 +2202,7 @@ public sealed class MainForm : Form
         string accent = NormalizedAccent;
         var (accentBg, accentBorder) = GetAccentColors(theme, accent);
 
-        _cmbConnections.ApplyTheme(dark, accentBg);
+        _cmbConnections.ApplyTheme(dark, accentBg, monokai || monokaiRed);
 
         _btnAddConnection.BackColor = accentBg;
         _btnAddConnection.BorderColor = accentBorder;
@@ -2182,7 +2251,7 @@ public sealed class MainForm : Form
             ? Color.FromArgb(241, 241, 235)
             : dark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
 
-        _addConnectionMenu.Renderer = new ModernToolStripRenderer(dark);
+        _addConnectionMenu.Renderer = new ModernToolStripRenderer(dark, monokai || monokaiRed, accentBg);
         _addConnectionMenu.BackColor = menuBg;
         _addConnectionMenu.ForeColor = menuFg;
         foreach (ToolStripItem item in _addConnectionMenu.Items)
@@ -2190,7 +2259,7 @@ public sealed class MainForm : Form
             item.ForeColor = menuFg;
         }
 
-        _settingsMenu.Renderer = new ModernToolStripRenderer(dark);
+        _settingsMenu.Renderer = new ModernToolStripRenderer(dark, monokai || monokaiRed, accentBg);
         _settingsMenu.BackColor = menuBg;
         _settingsMenu.ForeColor = menuFg;
         foreach (ToolStripItem item in _settingsMenu.Items)
@@ -2607,17 +2676,19 @@ public sealed class MainForm : Form
             Cursor = Cursors.Hand;
         }
 
+        private bool _isMonokai;
         private Color _accentColor = Color.FromArgb(59, 130, 246);
 
-        public void ApplyTheme(bool isDark, Color? accentColor = null)
+        public void ApplyTheme(bool isDark, Color? accentColor = null, bool isMonokai = false)
         {
             _isDark = isDark;
+            _isMonokai = isMonokai;
             if (accentColor.HasValue)
             {
                 _accentColor = accentColor.Value;
             }
-            BackColor = isDark ? Color.FromArgb(29, 34, 48) : Color.White;
-            ForeColor = isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
+            BackColor = isMonokai ? Color.FromArgb(43, 44, 38) : isDark ? Color.FromArgb(29, 34, 48) : Color.White;
+            ForeColor = isMonokai ? Color.FromArgb(241, 241, 235) : isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
             Invalidate();
         }
 
@@ -2662,7 +2733,7 @@ public sealed class MainForm : Form
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
             bool isSelected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-            Color baseBg = _isDark ? Color.FromArgb(23, 27, 38) : Color.White;
+            Color baseBg = _isMonokai ? Color.FromArgb(43, 44, 38) : _isDark ? Color.FromArgb(23, 27, 38) : Color.White;
             Color bg = isSelected
                 ? BlendAccent(baseBg, _accentColor, _isDark ? 0.36f : 0.16f)
                 : baseBg;
@@ -2829,23 +2900,27 @@ public sealed class MainForm : Form
     private sealed class ModernToolStripRenderer : ToolStripProfessionalRenderer
     {
         private readonly bool _isDark;
+        private readonly bool _isMonokai;
+        private readonly Color _accent;
 
-        public ModernToolStripRenderer(bool isDark)
+        public ModernToolStripRenderer(bool isDark, bool isMonokai = false, Color? accent = null)
         {
             _isDark = isDark;
+            _isMonokai = isMonokai;
+            _accent = accent ?? Color.FromArgb(59, 130, 246);
             RoundedEdges = false;
         }
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
-            Color bg = _isDark ? Color.FromArgb(23, 27, 38) : Color.White;
+            Color bg = _isMonokai ? Color.FromArgb(43, 44, 38) : _isDark ? Color.FromArgb(23, 27, 38) : Color.White;
             using var brush = new SolidBrush(bg);
             e.Graphics.FillRectangle(brush, e.AffectedBounds);
         }
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            Color border = _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225);
+            Color border = _isMonokai ? Color.FromArgb(74, 73, 60) : _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225);
             using var pen = new Pen(border, 1f);
             e.Graphics.DrawRectangle(pen, 0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
         }
@@ -2863,7 +2938,11 @@ public sealed class MainForm : Form
             var rect = new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2);
             if (e.Item.Selected && e.Item.Enabled)
             {
-                Color hoverBg = _isDark ? Color.FromArgb(37, 68, 122) : Color.FromArgb(219, 234, 254);
+                Color baseBg = _isMonokai ? Color.FromArgb(43, 44, 38) : _isDark ? Color.FromArgb(23, 27, 38) : Color.White;
+                Color hoverBg = Color.FromArgb(
+                    (int)(baseBg.R + (_accent.R - baseBg.R) * (_isDark ? 0.34 : 0.16)),
+                    (int)(baseBg.G + (_accent.G - baseBg.G) * (_isDark ? 0.34 : 0.16)),
+                    (int)(baseBg.B + (_accent.B - baseBg.B) * (_isDark ? 0.34 : 0.16)));
                 using var path = CreateRoundedRectPath(rect, 6f);
                 using var brush = new SolidBrush(hoverBg);
                 g.FillPath(brush, path);
