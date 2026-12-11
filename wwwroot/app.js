@@ -3942,7 +3942,10 @@
   // Copy as SQL INSERT & Copy as JSON
   // =========================================================================
   function getActiveRowsForExport() {
-    const rs = getActiveResultSet();
+    if (!lastQueryResult || !Array.isArray(lastQueryResult.resultSets) || lastQueryResult.resultSets.length === 0) {
+      return null;
+    }
+    const rs = lastQueryResult.resultSets[activeResultSetIndex] || lastQueryResult.resultSets[0];
     if (!rs || !Array.isArray(rs.rows) || rs.rows.length === 0) return null;
     const inst = tabulatorInstances[activeResultSetIndex];
     const selected = inst && !allRowsSelectedSet.has(activeResultSetIndex) ? inst.getSelectedData() : [];

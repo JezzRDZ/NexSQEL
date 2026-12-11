@@ -1,5 +1,5 @@
 #define MyAppName "NexSQEL"
-#define MyAppVersion "1.1.3"
+#define MyAppVersion "1.1.4"
 #define MyAppPublisher "NexSQEL"
 #define MyAppExeName "NexSQEL.exe"
 
