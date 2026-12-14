@@ -18,42 +18,79 @@ public sealed class SqlService
     private const string DatabasesQuerySql = "SELECT name FROM master.dbo.sysdatabases ORDER BY name";
 
     private const string ModernSchemaQuerySql = """
-        SELECT s.name AS SchemaName,
-               o.name AS TableName,
-               CASE
-                   WHEN o.type = 'S' OR (o.type = 'U' AND o.is_ms_shipped = 1) THEN 'S'
-                   WHEN o.type = 'V' AND o.is_ms_shipped = 1 THEN 'SV'
-                   WHEN o.type = 'V' THEN 'V'
-                   ELSE 'U'
-               END AS ObjectType,
-               c.name AS ColumnName,
-               t.name AS DataType,
-               CAST(c.max_length AS int) AS MaxLength
-        FROM sys.objects o
-        INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
-        INNER JOIN sys.columns c ON o.object_id = c.object_id
-        INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
-        WHERE o.type IN ('U', 'V', 'S')
-        ORDER BY s.name, o.name, c.column_id
+        SELECT SchemaName, TableName, ObjectType, ColumnName, DataType, MaxLength
+        FROM (
+            SELECT s.name AS SchemaName,
+                   o.name AS TableName,
+                   CASE
+                       WHEN o.type = 'S' OR (o.type = 'U' AND o.is_ms_shipped = 1) THEN 'S'
+                       WHEN o.type = 'V' AND o.is_ms_shipped = 1 THEN 'SV'
+                       WHEN o.type = 'V' THEN 'V'
+                       ELSE 'U'
+                   END AS ObjectType,
+                   c.name AS ColumnName,
+                   t.name AS DataType,
+                   CAST(c.max_length AS int) AS MaxLength,
+                   c.column_id AS ColOrder
+            FROM sys.objects o
+            INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+            INNER JOIN sys.columns c ON o.object_id = c.object_id
+            INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
+            WHERE o.type IN ('U', 'V', 'S')
+
+            UNION ALL
+
+            SELECT s.name AS SchemaName,
+                   o.name AS TableName,
+                   'P' AS ObjectType,
+                   ISNULL(p.name, '') AS ColumnName,
+                   ISNULL(t.name, '') AS DataType,
+                   CAST(ISNULL(p.max_length, 0) AS int) AS MaxLength,
+                   ISNULL(p.parameter_id, 0) AS ColOrder
+            FROM sys.objects o
+            INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+            LEFT JOIN sys.parameters p ON o.object_id = p.object_id AND p.parameter_id > 0
+            LEFT JOIN sys.types t ON p.user_type_id = t.user_type_id
+            WHERE o.type = 'P' AND o.is_ms_shipped = 0
+        ) q
+        ORDER BY SchemaName, TableName, ColOrder
         """;
 
     private const string LegacySchemaQuerySql = """
-        SELECT ISNULL(USER_NAME(o.uid), 'dbo') AS SchemaName,
-               o.name AS TableName,
-               CASE
-                   WHEN o.xtype = 'S' OR (o.xtype = 'U' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1) THEN 'S'
-                   WHEN o.xtype = 'V' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1 THEN 'SV'
-                   WHEN o.xtype = 'V' THEN 'V'
-                   ELSE 'U'
-               END AS ObjectType,
-               c.name AS ColumnName,
-               t.name AS DataType,
-               c.length AS MaxLength
-        FROM sysobjects o
-        INNER JOIN syscolumns c ON o.id = c.id
-        INNER JOIN systypes t ON c.xusertype = t.xusertype
-        WHERE o.xtype IN ('U', 'V', 'S')
-        ORDER BY SchemaName, o.name, c.colorder
+        SELECT SchemaName, TableName, ObjectType, ColumnName, DataType, MaxLength
+        FROM (
+            SELECT ISNULL(USER_NAME(o.uid), 'dbo') AS SchemaName,
+                   o.name AS TableName,
+                   CASE
+                       WHEN o.xtype = 'S' OR (o.xtype = 'U' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1) THEN 'S'
+                       WHEN o.xtype = 'V' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 1 THEN 'SV'
+                       WHEN o.xtype = 'V' THEN 'V'
+                       ELSE 'U'
+                   END AS ObjectType,
+                   c.name AS ColumnName,
+                   t.name AS DataType,
+                   c.length AS MaxLength,
+                   c.colorder AS ColOrder
+            FROM sysobjects o
+            INNER JOIN syscolumns c ON o.id = c.id
+            INNER JOIN systypes t ON c.xusertype = t.xusertype
+            WHERE o.xtype IN ('U', 'V', 'S')
+
+            UNION ALL
+
+            SELECT ISNULL(USER_NAME(o.uid), 'dbo') AS SchemaName,
+                   o.name AS TableName,
+                   'P' AS ObjectType,
+                   ISNULL(c.name, '') AS ColumnName,
+                   ISNULL(t.name, '') AS DataType,
+                   ISNULL(c.length, 0) AS MaxLength,
+                   ISNULL(c.colorder, 0) AS ColOrder
+            FROM sysobjects o
+            LEFT JOIN syscolumns c ON o.id = c.id
+            LEFT JOIN systypes t ON c.xusertype = t.xusertype
+            WHERE o.xtype = 'P' AND ISNULL(OBJECTPROPERTY(o.id, 'IsMSShipped'), 0) = 0
+        ) q
+        ORDER BY SchemaName, TableName, ColOrder
         """;
 
     private readonly object _commandLock = new();
@@ -349,7 +386,10 @@ public sealed class SqlService
                     orderedTables.Add(table);
                 }
 
-                table.Columns.Add(new ColumnSchema(columnName, dataType, maxLength));
+                if (!string.IsNullOrEmpty(columnName))
+                {
+                    table.Columns.Add(new ColumnSchema(columnName, dataType, maxLength));
+                }
             }
 
             sw.Stop();
@@ -1315,5 +1355,415 @@ WHERE o.name = '{escTable}'
             JsonValueKind.String => el.GetString(),
             _ => el.GetRawText()
         };
+    }
+
+    public async Task<string> GetObjectDefinitionAsync(
+        ConnectionProfile profile,
+        string? databaseName,
+        string schemaName,
+        string objectName,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            using DbConnection connection = OpenConnection(profile, databaseName);
+            string safeSchema = string.IsNullOrWhiteSpace(schemaName) ? "dbo" : schemaName.Trim();
+            string safeName = objectName.Trim();
+            string escapedFull = $"[{safeSchema.Replace("]", "]]")}].[{safeName.Replace("]", "]]")}]";
+
+            string? definition = null;
+
+            if (profile.Kind == ConnectionKind.SqlClient)
+            {
+                try
+                {
+                    using DbCommand cmd = connection.CreateCommand();
+                    cmd.CommandText = $"SELECT OBJECT_DEFINITION(OBJECT_ID(N'{escapedFull.Replace("'", "''")}'))";
+                    cmd.CommandTimeout = 30;
+                    object? val = cmd.ExecuteScalar();
+                    if (val is not null && val != DBNull.Value)
+                    {
+                        definition = Convert.ToString(val);
+                    }
+                }
+                catch
+                {
+                    // Fall through to legacy syscomments query
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(definition))
+            {
+                using DbCommand cmd = connection.CreateCommand();
+                cmd.CommandText = $"""
+                    SELECT c.text
+                    FROM syscomments c
+                    INNER JOIN sysobjects o ON c.id = o.id
+                    WHERE o.name = N'{safeName.Replace("'", "''")}'
+                      AND ISNULL(USER_NAME(o.uid), 'dbo') = N'{safeSchema.Replace("'", "''")}'
+                    ORDER BY c.colid
+                    """;
+                cmd.CommandTimeout = 30;
+
+                using DbDataReader reader = cmd.ExecuteReader();
+                var sb = new StringBuilder();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0))
+                    {
+                        sb.Append(reader.GetString(0));
+                    }
+                }
+                definition = sb.ToString();
+            }
+
+            if (string.IsNullOrWhiteSpace(definition))
+            {
+                throw new InvalidOperationException($"Could not retrieve definition for {escapedFull}. It may be encrypted or you may lack permissions.");
+            }
+
+            // Convert leading CREATE PROC/PROCEDURE to ALTER so it can be edited and executed directly
+            var regex = new System.Text.RegularExpressions.Regex(@"\bCREATE(\s+(?:PROC|PROCEDURE)\b)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            definition = regex.Replace(definition, "ALTER$1", 1);
+
+            return definition;
+        }, ct);
+    }
+
+    public async Task<(string SchemaName, string ObjectName, string ObjectType, string Sql)> GetAnyObjectDefinitionAsync(
+        ConnectionProfile profile,
+        string? databaseName,
+        string identifier,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            string raw = (identifier ?? string.Empty).Trim();
+            if (raw.Length == 0)
+            {
+                throw new InvalidOperationException("No SQL object identifier specified.");
+            }
+
+            // Split schema.name or db.schema.name (strip brackets)
+            var parts = raw.Split('.', StringSplitOptions.RemoveEmptyEntries)
+                           .Select(p => p.Trim().Trim('[', ']'))
+                           .Where(p => p.Length > 0)
+                           .ToList();
+            if (parts.Count == 0)
+            {
+                throw new InvalidOperationException("Invalid SQL object identifier.");
+            }
+
+            string? targetSchema = parts.Count >= 2 ? parts[^2] : null;
+            string targetName = parts[^1];
+
+            using DbConnection connection = OpenConnection(profile, databaseName);
+
+            string resolvedSchema = targetSchema ?? "dbo";
+            string resolvedName = targetName;
+            string resolvedType = string.Empty;
+            int? objectId = null;
+
+            bool isModern = profile.Kind == ConnectionKind.SqlClient;
+            if (isModern)
+            {
+                try
+                {
+                    using DbCommand findCmd = connection.CreateCommand();
+                    findCmd.CommandTimeout = 30;
+                    string schemaFilter = targetSchema is not null
+                        ? $"AND s.name = N'{targetSchema.Replace("'", "''")}'"
+                        : string.Empty;
+                    findCmd.CommandText = $"""
+                        SELECT TOP 1 o.object_id, s.name AS SchemaName, o.name AS ObjectName, RTRIM(o.type) AS ObjType
+                        FROM sys.objects o
+                        INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
+                        WHERE o.name = N'{targetName.Replace("'", "''")}'
+                          {schemaFilter}
+                          AND o.type IN ('U', 'S', 'V', 'P', 'FN', 'IF', 'TF', 'TR')
+                        ORDER BY CASE WHEN s.name = 'dbo' THEN 0 ELSE 1 END, s.name
+                        """;
+                    using DbDataReader r = findCmd.ExecuteReader();
+                    if (r.Read())
+                    {
+                        objectId = Convert.ToInt32(r["object_id"]);
+                        resolvedSchema = Convert.ToString(r["SchemaName"]) ?? "dbo";
+                        resolvedName = Convert.ToString(r["ObjectName"]) ?? targetName;
+                        resolvedType = (Convert.ToString(r["ObjType"]) ?? string.Empty).Trim().ToUpperInvariant();
+                    }
+                }
+                catch
+                {
+                    isModern = false;
+                }
+            }
+
+            if (string.IsNullOrEmpty(resolvedType))
+            {
+                using DbCommand findCmd = connection.CreateCommand();
+                findCmd.CommandTimeout = 30;
+                string schemaFilter = targetSchema is not null
+                    ? $"AND ISNULL(USER_NAME(o.uid), 'dbo') = N'{targetSchema.Replace("'", "''")}'"
+                    : string.Empty;
+                findCmd.CommandText = $"""
+                    SELECT TOP 1 o.id, ISNULL(USER_NAME(o.uid), 'dbo') AS SchemaName, o.name AS ObjectName, RTRIM(o.xtype) AS ObjType
+                    FROM sysobjects o
+                    WHERE o.name = N'{targetName.Replace("'", "''")}'
+                      {schemaFilter}
+                      AND o.xtype IN ('U', 'S', 'V', 'P', 'FN', 'IF', 'TF', 'TR')
+                    ORDER BY CASE WHEN ISNULL(USER_NAME(o.uid), 'dbo') = 'dbo' THEN 0 ELSE 1 END
+                    """;
+                using DbDataReader r = findCmd.ExecuteReader();
+                if (r.Read())
+                {
+                    objectId = Convert.ToInt32(r["id"]);
+                    resolvedSchema = Convert.ToString(r["SchemaName"]) ?? "dbo";
+                    resolvedName = Convert.ToString(r["ObjectName"]) ?? targetName;
+                    resolvedType = (Convert.ToString(r["ObjType"]) ?? string.Empty).Trim().ToUpperInvariant();
+                }
+            }
+
+            if (string.IsNullOrEmpty(resolvedType) || !objectId.HasValue)
+            {
+                throw new InvalidOperationException($"Object '{raw}' was not found in the current database.");
+            }
+
+            if (resolvedType is "U" or "S")
+            {
+                string tableSql = BuildCreateTableScript(connection, isModern, objectId.Value, resolvedSchema, resolvedName);
+                return (resolvedSchema, resolvedName, resolvedType, tableSql);
+            }
+
+            // Routine / View / Trigger
+            string escapedFull = $"[{resolvedSchema.Replace("]", "]]")}].[{resolvedName.Replace("]", "]]")}]";
+            string? definition = null;
+
+            if (isModern)
+            {
+                try
+                {
+                    using DbCommand cmd = connection.CreateCommand();
+                    cmd.CommandText = $"SELECT OBJECT_DEFINITION({objectId.Value})";
+                    cmd.CommandTimeout = 30;
+                    object? val = cmd.ExecuteScalar();
+                    if (val is not null && val != DBNull.Value)
+                    {
+                        definition = Convert.ToString(val);
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(definition))
+            {
+                using DbCommand cmd = connection.CreateCommand();
+                cmd.CommandText = $"SELECT text FROM syscomments WHERE id = {objectId.Value} ORDER BY colid";
+                cmd.CommandTimeout = 30;
+                using DbDataReader reader = cmd.ExecuteReader();
+                var sb = new StringBuilder();
+                while (reader.Read())
+                {
+                    if (!reader.IsDBNull(0))
+                    {
+                        sb.Append(reader.GetString(0));
+                    }
+                }
+                definition = sb.ToString();
+            }
+
+            if (string.IsNullOrWhiteSpace(definition))
+            {
+                throw new InvalidOperationException($"Could not retrieve definition for {escapedFull}. It may be encrypted or you may lack permissions.");
+            }
+
+            var regex = new System.Text.RegularExpressions.Regex(
+                @"\bCREATE(\s+(?:PROC|PROCEDURE|VIEW|FUNCTION|TRIGGER)\b)",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            definition = regex.Replace(definition, "ALTER$1", 1);
+
+            return (resolvedSchema, resolvedName, resolvedType, definition);
+        }, ct);
+    }
+
+    private static string BuildCreateTableScript(
+        DbConnection connection,
+        bool isModern,
+        int objectId,
+        string schemaName,
+        string tableName)
+    {
+        var cols = new List<string>();
+        string pkName = string.Empty;
+        var pkCols = new List<string>();
+
+        if (isModern)
+        {
+            using DbCommand colCmd = connection.CreateCommand();
+            colCmd.CommandTimeout = 30;
+            colCmd.CommandText = $"""
+                SELECT c.name AS ColName,
+                       t.name AS TypeName,
+                       CAST(c.max_length AS int) AS MaxLength,
+                       CAST(c.precision AS int) AS Prec,
+                       CAST(c.scale AS int) AS Scale,
+                       c.is_nullable AS IsNullable,
+                       c.is_identity AS IsIdentity,
+                       CAST(ic.seed_value AS varchar(30)) AS SeedVal,
+                       CAST(ic.increment_value AS varchar(30)) AS IncVal,
+                       dc.definition AS DefaultDef
+                FROM sys.columns c
+                INNER JOIN sys.types t ON c.user_type_id = t.user_type_id
+                LEFT JOIN sys.identity_columns ic ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                LEFT JOIN sys.default_constraints dc ON c.default_object_id = dc.object_id
+                WHERE c.object_id = {objectId}
+                ORDER BY c.column_id
+                """;
+            using DbDataReader r = colCmd.ExecuteReader();
+            while (r.Read())
+            {
+                string colName = Convert.ToString(r["ColName"]) ?? string.Empty;
+                string typeName = (Convert.ToString(r["TypeName"]) ?? string.Empty).ToLowerInvariant();
+                int maxLen = r["MaxLength"] == DBNull.Value ? 0 : Convert.ToInt32(r["MaxLength"]);
+                int prec = r["Prec"] == DBNull.Value ? 0 : Convert.ToInt32(r["Prec"]);
+                int scale = r["Scale"] == DBNull.Value ? 0 : Convert.ToInt32(r["Scale"]);
+                bool isNullable = r["IsNullable"] != DBNull.Value && Convert.ToBoolean(r["IsNullable"]);
+                bool isIdentity = r["IsIdentity"] != DBNull.Value && Convert.ToBoolean(r["IsIdentity"]);
+                string? seed = r["SeedVal"] == DBNull.Value ? null : Convert.ToString(r["SeedVal"]);
+                string? inc = r["IncVal"] == DBNull.Value ? null : Convert.ToString(r["IncVal"]);
+                string? defVal = r["DefaultDef"] == DBNull.Value ? null : Convert.ToString(r["DefaultDef"]);
+
+                cols.Add(FormatColumnDdl(colName, typeName, maxLen, prec, scale, isNullable, isIdentity, seed, inc, defVal));
+            }
+
+            try
+            {
+                using DbCommand pkCmd = connection.CreateCommand();
+                pkCmd.CommandTimeout = 30;
+                pkCmd.CommandText = $"""
+                    SELECT i.name AS PkName, c.name AS ColName
+                    FROM sys.indexes i
+                    INNER JOIN sys.index_columns ic ON i.object_id = ic.object_id AND i.index_id = ic.index_id
+                    INNER JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+                    WHERE i.object_id = {objectId} AND i.is_primary_key = 1
+                    ORDER BY ic.key_ordinal
+                    """;
+                using DbDataReader pkr = pkCmd.ExecuteReader();
+                while (pkr.Read())
+                {
+                    if (pkName.Length == 0) pkName = Convert.ToString(pkr["PkName"]) ?? string.Empty;
+                    string c = Convert.ToString(pkr["ColName"]) ?? string.Empty;
+                    if (c.Length > 0) pkCols.Add($"[{c.Replace("]", "]]")}]");
+                }
+            }
+            catch { }
+        }
+        else
+        {
+            using DbCommand colCmd = connection.CreateCommand();
+            colCmd.CommandTimeout = 30;
+            colCmd.CommandText = $"""
+                SELECT c.name AS ColName,
+                       t.name AS TypeName,
+                       CAST(c.length AS int) AS MaxLength,
+                       CAST(ISNULL(c.xprec, 0) AS int) AS Prec,
+                       CAST(ISNULL(c.xscale, 0) AS int) AS Scale,
+                       c.isnullable AS IsNullable,
+                       COLUMNPROPERTY(c.id, c.name, 'IsIdentity') AS IsIdentity,
+                       dc.text AS DefaultDef
+                FROM syscolumns c
+                INNER JOIN systypes t ON c.xusertype = t.xusertype
+                LEFT JOIN syscomments dc ON c.cdefault = dc.id AND dc.colid = 1
+                WHERE c.id = {objectId}
+                ORDER BY c.colorder
+                """;
+            using DbDataReader r = colCmd.ExecuteReader();
+            while (r.Read())
+            {
+                string colName = Convert.ToString(r["ColName"]) ?? string.Empty;
+                string typeName = (Convert.ToString(r["TypeName"]) ?? string.Empty).ToLowerInvariant();
+                int maxLen = r["MaxLength"] == DBNull.Value ? 0 : Convert.ToInt32(r["MaxLength"]);
+                int prec = r["Prec"] == DBNull.Value ? 0 : Convert.ToInt32(r["Prec"]);
+                int scale = r["Scale"] == DBNull.Value ? 0 : Convert.ToInt32(r["Scale"]);
+                bool isNullable = r["IsNullable"] != DBNull.Value && Convert.ToInt32(r["IsNullable"]) != 0;
+                bool isIdentity = r["IsIdentity"] != DBNull.Value && Convert.ToInt32(r["IsIdentity"]) == 1;
+                string? defVal = r["DefaultDef"] == DBNull.Value ? null : Convert.ToString(r["DefaultDef"]);
+
+                cols.Add(FormatColumnDdl(colName, typeName, maxLen, prec, scale, isNullable, isIdentity, "1", "1", defVal));
+            }
+
+            try
+            {
+                using DbCommand pkCmd = connection.CreateCommand();
+                pkCmd.CommandTimeout = 30;
+                pkCmd.CommandText = $"""
+                    SELECT i.name AS PkName, c.name AS ColName
+                    FROM sysindexes i
+                    INNER JOIN sysindexkeys ik ON i.id = ik.id AND i.indid = ik.indid
+                    INNER JOIN syscolumns c ON ik.id = c.id AND ik.colid = c.colid
+                    WHERE i.id = {objectId} AND (i.status & 2048) <> 0
+                    ORDER BY ik.keyno
+                    """;
+                using DbDataReader pkr = pkCmd.ExecuteReader();
+                while (pkr.Read())
+                {
+                    if (pkName.Length == 0) pkName = Convert.ToString(pkr["PkName"]) ?? string.Empty;
+                    string c = Convert.ToString(pkr["ColName"]) ?? string.Empty;
+                    if (c.Length > 0) pkCols.Add($"[{c.Replace("]", "]]")}]");
+                }
+            }
+            catch { }
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"CREATE TABLE [{schemaName.Replace("]", "]]")}].[{tableName.Replace("]", "]]")}] (");
+        for (int i = 0; i < cols.Count; i++)
+        {
+            bool isLast = (i == cols.Count - 1) && pkCols.Count == 0;
+            sb.Append("    ").Append(cols[i]).AppendLine(isLast ? string.Empty : ",");
+        }
+        if (pkCols.Count > 0)
+        {
+            string pkConstraint = string.IsNullOrWhiteSpace(pkName)
+                ? $"PK_{tableName}"
+                : pkName;
+            sb.AppendLine($"    CONSTRAINT [{pkConstraint.Replace("]", "]]")}] PRIMARY KEY ({string.Join(", ", pkCols)})");
+        }
+        sb.AppendLine(");");
+        return sb.ToString();
+    }
+
+    private static string FormatColumnDdl(
+        string colName,
+        string typeName,
+        int maxLen,
+        int prec,
+        int scale,
+        bool isNullable,
+        bool isIdentity,
+        string? seed,
+        string? inc,
+        string? defaultDef)
+    {
+        string typeSpec = typeName switch
+        {
+            "nvarchar" or "nchar" => maxLen < 0 ? $"{typeName}(MAX)" : $"{typeName}({Math.Max(1, maxLen / 2)})",
+            "varchar" or "char" or "varbinary" or "binary" => maxLen < 0 ? $"{typeName}(MAX)" : $"{typeName}({maxLen})",
+            "decimal" or "numeric" => $"{typeName}({prec}, {scale})",
+            "datetime2" or "datetimeoffset" or "time" => $"{typeName}({scale})",
+            _ => typeName
+        };
+
+        var sb = new StringBuilder();
+        sb.Append('[').Append(colName.Replace("]", "]]")).Append("] ").Append(typeSpec);
+        if (isIdentity)
+        {
+            sb.Append($" IDENTITY({seed ?? "1"}, {inc ?? "1"})");
+        }
+        sb.Append(isNullable ? " NULL" : " NOT NULL");
+        if (!string.IsNullOrWhiteSpace(defaultDef))
+        {
+            sb.Append(" DEFAULT ").Append(defaultDef.Trim());
+        }
+        return sb.ToString();
     }
 }

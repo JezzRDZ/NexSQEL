@@ -654,6 +654,57 @@ public sealed class MainForm : Form
                     }
                     break;
 
+                case "goToObjectDefinition":
+                    if (message.Payload.HasValue && IsActiveProfileValid() && _activeProfile is not null)
+                    {
+                        string identifier = message.Payload.Value.TryGetProperty("identifier", out var idProp)
+                            ? (idProp.GetString() ?? string.Empty)
+                            : string.Empty;
+                        if (!string.IsNullOrWhiteSpace(identifier))
+                        {
+                            try
+                            {
+                                var def = await _sqlService.GetAnyObjectDefinitionAsync(_activeProfile, _selectedDatabase, identifier);
+                                PostMessage("objectDefinitionLoaded", new
+                                {
+                                    schema = def.SchemaName,
+                                    name = def.ObjectName,
+                                    objectType = def.ObjectType,
+                                    sql = def.Sql
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                PostMessage("objectDefinitionLoaded", new { name = identifier, error = ex.Message });
+                            }
+                        }
+                    }
+                    break;
+
+                case "getObjectDefinition":
+                    if (message.Payload.HasValue && IsActiveProfileValid() && _activeProfile is not null)
+                    {
+                        string schema = message.Payload.Value.TryGetProperty("schema", out var schProp)
+                            ? (schProp.GetString() ?? "dbo")
+                            : "dbo";
+                        string name = message.Payload.Value.TryGetProperty("name", out var nameProp)
+                            ? (nameProp.GetString() ?? string.Empty)
+                            : string.Empty;
+                        if (!string.IsNullOrWhiteSpace(name))
+                        {
+                            try
+                            {
+                                string sqlDef = await _sqlService.GetObjectDefinitionAsync(_activeProfile, _selectedDatabase, schema, name);
+                                PostMessage("objectDefinitionLoaded", new { schema, name, sql = sqlDef });
+                            }
+                            catch (Exception ex)
+                            {
+                                PostMessage("objectDefinitionLoaded", new { schema, name, error = ex.Message });
+                            }
+                        }
+                    }
+                    break;
+
                 case "getTableEditMetadata":
                     if (message.Payload.HasValue && IsActiveProfileValid() && _activeProfile is not null)
                     {

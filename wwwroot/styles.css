@@ -440,6 +440,7 @@ body.is-resizing #results-grid {
 
 .tree-group-icon.table { color: #2dd4bf; }
 .tree-group-icon.view { color: #c084fc; }
+.tree-group-icon.proc { color: #fb923c; }
 .tree-group-icon.sys-table { color: #fbbf24; }
 .tree-group-icon.sys-view { color: #38bdf8; }
 
@@ -517,6 +518,11 @@ body.is-resizing #results-grid {
 .obj-icon.view {
   background: rgba(192, 132, 252, 0.13);
   color: #c084fc;
+}
+
+.obj-icon.proc {
+  background: rgba(251, 146, 60, 0.13);
+  color: #fb923c;
 }
 
 .obj-icon.sys-table {
@@ -1862,6 +1868,8 @@ body.theme-light .tree-group-icon.table,
 body.theme-light .obj-icon.table { color: #0d9488; }
 body.theme-light .tree-group-icon.view,
 body.theme-light .obj-icon.view { color: #9333ea; }
+body.theme-light .tree-group-icon.proc,
+body.theme-light .obj-icon.proc { color: #ea580c; }
 body.theme-light .tree-group-icon.sys-table,
 body.theme-light .obj-icon.sys-table { color: #d97706; }
 body.theme-light .tree-group-icon.sys-view,
@@ -1873,6 +1881,52 @@ body.theme-light .tree-col-name {
 
 body.theme-light .tree-col-type {
   background: rgba(15, 23, 42, 0.05);
+}
+
+/* Results pane minimize / restore */
+#results-pane.collapsed {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+#results-pane.collapsed #results-body,
+#results-pane.collapsed #result-set-tabs,
+#results-pane.collapsed #edit-mode-bar,
+#results-pane.collapsed #results-search-bar {
+  display: none !important;
+}
+
+#editor-pane.results-collapsed {
+  flex: 1 1 auto !important;
+  height: auto !important;
+}
+
+#btn-toggle-results-collapse svg {
+  transition: transform 0.18s ease;
+}
+
+#results-pane.collapsed #btn-toggle-results-collapse svg {
+  transform: rotate(180deg);
+}
+
+/* Ctrl + Hover Go to Definition hyperlink in Monaco */
+.sql-goto-link {
+  color: #60a5fa !important;
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+  cursor: pointer !important;
+}
+
+body.theme-light .sql-goto-link {
+  color: #2563eb !important;
+}
+
+#monaco-container.ctrl-hover-link .view-lines,
+#monaco-container.ctrl-hover-link .view-line,
+#monaco-container.ctrl-hover-link .mtk1,
+#monaco-container.ctrl-hover-link span {
+  cursor: pointer !important;
 }
 
 body.theme-light .secondary-btn,

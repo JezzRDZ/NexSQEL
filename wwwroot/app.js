@@ -20,6 +20,7 @@
     chevronRight: '<svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>',
     table: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18M3 15h18M9 3v18"></path></svg>',
     view: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+    proc: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>',
     sysTable: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
     sysView: '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"></path><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"></path><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"></path></svg>',
     fileCode: '<svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="m10 13-2 2 2 2"></path><path d="m14 17 2-2-2-2"></path></svg>',
@@ -40,6 +41,7 @@
   const SCHEMA_GROUPS = [
     { type: "U", label: "Tables", badge: "T", badgeClass: "table", icon: ICONS.table, detailLabel: "Table" },
     { type: "V", label: "Views", badge: "V", badgeClass: "view", icon: ICONS.view, detailLabel: "View" },
+    { type: "P", label: "Stored Procedures", badge: "SP", badgeClass: "proc", icon: ICONS.proc, detailLabel: "Stored Procedure" },
     { type: "S", label: "System Tables", badge: "ST", badgeClass: "sys-table", icon: ICONS.sysTable, detailLabel: "System Table" },
     { type: "SV", label: "System Views", badge: "SV", badgeClass: "sys-view", icon: ICONS.sysView, detailLabel: "System View" }
   ];
@@ -86,6 +88,8 @@
     resizerV: document.getElementById("resizer-v"),
     resizerH: document.getElementById("resizer-h"),
     editorPane: document.getElementById("editor-pane"),
+    resultsPane: document.getElementById("results-pane"),
+    btnToggleResultsCollapse: document.getElementById("btn-toggle-results-collapse"),
     tabsList: document.getElementById("tabs-list"),
     btnAddTab: document.getElementById("btn-add-tab"),
     dbSelect: document.getElementById("db-select"),
@@ -162,6 +166,8 @@
     ctxViewAllGrid: document.getElementById("ctx-view-all-grid"),
     ctxOpenExcelAll: document.getElementById("ctx-open-excel-all"),
     tableContextMenu: document.getElementById("table-context-menu"),
+    tctxExec: document.getElementById("tctx-exec"),
+    tctxSpHelptext: document.getElementById("tctx-sp-helptext"),
     tctxTop100: document.getElementById("tctx-top-100"),
     tctxTop1000: document.getElementById("tctx-top-1000"),
     tctxCount: document.getElementById("tctx-count"),
@@ -705,6 +711,172 @@
         editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => applyWordWrap(!wordWrapEnabled));
         editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCurrentQuery(false));
 
+        // Ctrl + Hover hyperlink & Ctrl + Click -> Go to Definition (tables, views, SPs, functions)
+        const SQL_NON_OBJECT_TOKENS = new Set([
+          ...SQL_KEYWORDS,
+          // T-SQL statements, clauses & control flow
+          "DECLARE", "CURSOR", "FETCH", "NEXT", "PRIOR", "FIRST", "LAST", "ABSOLUTE", "RELATIVE",
+          "OPEN", "CLOSE", "DEALLOCATE", "CREATE", "ALTER", "DROP", "TABLE", "VIEW", "PROC", "PROCEDURE",
+          "FUNCTION", "TRIGGER", "INDEX", "CONSTRAINT", "PRIMARY", "FOREIGN", "KEY", "REFERENCES",
+          "DEFAULT", "IDENTITY", "RETURNS", "RETURN", "IF", "ELSE", "WHILE", "BREAK", "CONTINUE",
+          "GOTO", "TRY", "CATCH", "THROW", "RAISERROR", "PRINT", "COMMIT", "ROLLBACK", "TRANSACTION",
+          "SAVE", "NOCOUNT", "ANSI_NULLS", "QUOTED_IDENTIFIER", "ANSI_PADDING", "ANSI_WARNINGS",
+          "ARITHABORT", "CONCAT_NULL_YIELDS_NULL", "NUMERIC_ROUNDABORT", "XACT_ABORT", "GO", "USE",
+          "OVER", "PARTITION", "ROWS", "RANGE", "UNBOUNDED", "PRECEDING", "FOLLOWING", "CURRENT",
+          "OUTPUT", "INSERTED", "DELETED", "MERGE", "MATCHED", "USING", "PIVOT", "UNPIVOT", "APPLY",
+          "PERCENT", "TIES", "OFFSET", "ONLY", "FOR", "READ", "FAST_FORWARD", "FORWARD_ONLY",
+          "LOCAL", "GLOBAL", "STATIC", "DYNAMIC", "SCROLL", "INSENSITIVE", "KEYSET", "TYPE_WARNING",
+          "OPTIMISTIC", "SCROLL_LOCKS", "READ_ONLY", "GRANT", "REVOKE", "DENY", "TRUNCATE", "BULK",
+          "CHECK", "NOCHECK", "UNIQUE", "CLUSTERED", "NONCLUSTERED", "COLLATE", "ESCAPE", "SOME",
+          "ANY", "INTERSECT", "EXCEPT", "WAITFOR", "DELAY", "OFF", "AFTER", "INSTEAD", "OF",
+          "SCHEMABINDING", "ENCRYPTION", "RECOMPILE", "OPTION", "MAXDOP", "HASH", "LOOP", "FAST",
+          "FORCE", "KEEP", "KEEPFIXED", "EXPAND", "VIEWS", "ROBUST", "PLAN", "NOEXPAND",
+          "ROWLOCK", "PAGLOCK", "TABLOCK", "TABLOCKX", "UPDLOCK", "XLOCK", "HOLDLOCK", "READPAST",
+          "READUNCOMMITTED", "READCOMMITTED", "REPEATABLEREAD", "SERIALIZABLE", "SNAPSHOT", "NOWAIT",
+          "DBCC", "BACKUP", "RESTORE", "CHECKPOINT", "KILL", "SHUTDOWN", "RECONFIGURE", "WRITETEXT",
+          "UPDATETEXT", "READTEXT", "TEXTSIZE", "STATISTICS", "IO", "PROFILE", "SHOWPLAN_ALL",
+          "SHOWPLAN_TEXT", "SHOWPLAN_XML", "FMTONLY", "IMPLICIT_TRANSACTIONS", "ISOLATION", "LEVEL",
+          "DEADLOCK_PRIORITY", "LOCK_TIMEOUT", "DATEFORMAT", "DATEFIRST", "LANGUAGE", "QUERY_GOVERNOR_COST_LIMIT",
+          "ROWCOUNT", "CONTEXT_INFO", "NOEXEC", "PARSEONLY", "OFFSETS", "FIPS_FLAGGER", "FORCEPLAN",
+          "OUT", "VARYING", "READONLY", "NULLS", "TRUE", "FALSE", "UNKNOWN",
+          // Data types
+          "INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "DECIMAL", "DEC", "NUMERIC",
+          "MONEY", "SMALLMONEY", "FLOAT", "REAL", "DATE", "TIME", "DATETIME", "DATETIME2",
+          "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "CHARACTER", "VARCHAR", "TEXT", "NCHAR",
+          "NVARCHAR", "NTEXT", "BINARY", "VARBINARY", "IMAGE", "UNIQUEIDENTIFIER", "XML",
+          "SQL_VARIANT", "TIMESTAMP", "ROWVERSION", "HIERARCHYID", "GEOGRAPHY", "GEOMETRY", "SYSNAME",
+          // Built-in string, date, math, system & aggregate functions
+          "SUBSTRING", "ASCII", "UNICODE", "LEN", "LENGTH", "DATALENGTH", "LTRIM", "RTRIM", "TRIM",
+          "UPPER", "LOWER", "REPLACE", "STUFF", "REPLICATE", "REVERSE", "SPACE", "STR", "CHARINDEX",
+          "PATINDEX", "CONCAT", "CONCAT_WS", "STRING_AGG", "STRING_SPLIT", "STRING_ESCAPE", "FORMAT",
+          "QUOTENAME", "SOUNDEX", "DIFFERENCE", "TRANSLATE", "GETDATE", "GETUTCDATE", "SYSDATETIME",
+          "SYSUTCDATETIME", "SYSDATETIMEOFFSET", "CURRENT_TIMESTAMP", "DATEADD", "DATEDIFF",
+          "DATEDIFF_BIG", "DATENAME", "DATEPART", "DAY", "MONTH", "YEAR", "EOMONTH", "ISDATE",
+          "DATEFROMPARTS", "DATETIMEFROMPARTS", "DATETIME2FROMPARTS", "SMALLDATETIMEFROMPARTS",
+          "TIMEFROMPARTS", "DATETIMEOFFSETFROMPARTS", "SWITCHOFFSET", "TODATETIMEOFFSET",
+          "ABS", "CEILING", "FLOOR", "ROUND", "POWER", "SQRT", "SQUARE", "SIGN", "RAND", "PI",
+          "EXP", "LOG", "LOG10", "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "ATN2", "COT",
+          "DEGREES", "RADIANS", "NULLIF", "IIF", "CHOOSE", "TRY_CAST", "TRY_CONVERT", "PARSE",
+          "TRY_PARSE", "ISNUMERIC", "ROW_NUMBER", "RANK", "DENSE_RANK", "NTILE", "LAG", "LEAD",
+          "FIRST_VALUE", "LAST_VALUE", "PERCENT_RANK", "CUME_DIST", "PERCENTILE_CONT", "PERCENTILE_DISC",
+          "COUNT_BIG", "STDEV", "STDEVP", "VAR", "VARP", "GROUPING", "GROUPING_ID", "CHECKSUM",
+          "CHECKSUM_AGG", "BINARY_CHECKSUM", "HASHBYTES", "NEWID", "NEWSEQUENTIALID",
+          "SCOPE_IDENTITY", "IDENT_CURRENT", "IDENT_INCR", "IDENT_SEED", "OBJECT_ID", "OBJECT_NAME",
+          "OBJECT_DEFINITION", "OBJECT_SCHEMA_NAME", "OBJECTPROPERTY", "OBJECTPROPERTYEX",
+          "COLUMNPROPERTY", "DATABASEPROPERTYEX", "SERVERPROPERTY", "TYPE_ID", "TYPE_NAME",
+          "DB_ID", "DB_NAME", "SCHEMA_ID", "SCHEMA_NAME", "SUSER_SNAME", "SUSER_NAME", "SUSER_SID",
+          "USER_NAME", "USER_ID", "SYSTEM_USER", "CURRENT_USER", "SESSION_USER", "ORIGINAL_LOGIN",
+          "HOST_NAME", "HOST_ID", "APP_NAME", "ERROR_NUMBER", "ERROR_MESSAGE", "ERROR_SEVERITY",
+          "ERROR_STATE", "ERROR_LINE", "ERROR_PROCEDURE", "XACT_STATE", "TRANCOUNT",
+          "JSON_VALUE", "JSON_QUERY", "JSON_MODIFY", "ISJSON", "OPENJSON", "OPENQUERY", "OPENROWSET",
+          "OPENDATASOURCE", "OPENXML", "SP_EXECUTESQL", "SP_HELPTEXT", "SP_HELP", "SP_COLUMNS",
+          "SP_TABLES", "SP_WHO", "SP_WHO2", "SP_RENAME", "XP_CMDSHELL"
+        ]);
+
+        let gotoLinkDecorations = [];
+        let lastMousePosition = null;
+        let isCtrlPressed = false;
+        const monacoEl = document.getElementById("monaco-container");
+
+        function extractSqlIdentifierAtPosition(model, pos) {
+          if (!model || !pos) return null;
+          const line = model.getLineContent(pos.lineNumber);
+          const colIdx = pos.column - 1;
+          if (colIdx < 0 || colIdx > line.length) return null;
+          const isIdentChar = (ch) => ch && /[A-Za-z0-9_@#$\[\]\.]/.test(ch);
+          if (!isIdentChar(line[colIdx]) && !isIdentChar(line[colIdx - 1])) return null;
+          let start = colIdx;
+          let end = colIdx;
+          while (start > 0 && isIdentChar(line[start - 1])) start--;
+          while (end < line.length && isIdentChar(line[end])) end++;
+          while (start < end && line[start] === ".") start++;
+          while (end > start && line[end - 1] === ".") end--;
+          const identifier = line.slice(start, end).trim();
+          if (!identifier || /^\d+$/.test(identifier)) {
+            return null;
+          }
+          // Ignore @variables, @@globals, and #temp tables
+          if (identifier.startsWith("@") || identifier.startsWith("#")) {
+            return null;
+          }
+          const bareUpper = identifier.replace(/^\[|\]$/g, "").toUpperCase();
+          if (!identifier.includes(".") && SQL_NON_OBJECT_TOKENS.has(bareUpper)) {
+            return null;
+          }
+          return {
+            identifier,
+            range: new monaco.Range(pos.lineNumber, start + 1, pos.lineNumber, end + 1)
+          };
+        }
+
+        function clearGotoLinkHighlight() {
+          if (gotoLinkDecorations.length > 0) {
+            gotoLinkDecorations = editor.deltaDecorations(gotoLinkDecorations, []);
+          }
+          if (monacoEl) monacoEl.classList.remove("ctrl-hover-link");
+        }
+
+        function updateGotoLinkHighlight(pos) {
+          if (!isCtrlPressed || !pos) {
+            clearGotoLinkHighlight();
+            return;
+          }
+          const hit = extractSqlIdentifierAtPosition(editor.getModel(), pos);
+          if (!hit) {
+            clearGotoLinkHighlight();
+            return;
+          }
+          gotoLinkDecorations = editor.deltaDecorations(gotoLinkDecorations, [
+            {
+              range: hit.range,
+              options: { inlineClassName: "sql-goto-link" }
+            }
+          ]);
+          if (monacoEl) monacoEl.classList.add("ctrl-hover-link");
+        }
+
+        editor.onMouseMove((e) => {
+          isCtrlPressed = Boolean(e.event && (e.event.ctrlKey || e.event.metaKey));
+          lastMousePosition = (e.target && e.target.position) ? e.target.position : null;
+          updateGotoLinkHighlight(lastMousePosition);
+        });
+
+        editor.onMouseLeave(() => {
+          lastMousePosition = null;
+          clearGotoLinkHighlight();
+        });
+
+        window.addEventListener("keydown", (e) => {
+          if (e.key === "Control" || e.key === "Meta") {
+            isCtrlPressed = true;
+            if (lastMousePosition) updateGotoLinkHighlight(lastMousePosition);
+          }
+        });
+
+        window.addEventListener("keyup", (e) => {
+          if (e.key === "Control" || e.key === "Meta") {
+            isCtrlPressed = false;
+            clearGotoLinkHighlight();
+          }
+        });
+
+        window.addEventListener("blur", () => {
+          isCtrlPressed = false;
+          clearGotoLinkHighlight();
+        });
+
+        editor.onMouseDown((e) => {
+          if (!(e.event && (e.event.ctrlKey || e.event.metaKey))) return;
+          if (!e.target || !e.target.position) return;
+          const hit = extractSqlIdentifierAtPosition(editor.getModel(), e.target.position);
+          if (hit) {
+            e.event.preventDefault();
+            e.event.stopPropagation();
+            clearGotoLinkHighlight();
+            postToHost("goToObjectDefinition", { identifier: hit.identifier });
+          }
+        });
+
         createTab({
           sql: "-- Write your T-SQL query here\nSELECT TOP 100 * FROM sysobjects WHERE xtype = 'U'\n"
         });
@@ -936,10 +1108,13 @@
       });
     }
 
-    if (typeof target.editorHeight === "number") {
-      dom.editorPane.style.height = `${target.editorHeight}px`;
-    } else {
-      dom.editorPane.style.height = "";
+    applyResultsCollapsedState(Boolean(target.resultsCollapsed), false);
+    if (!target.resultsCollapsed) {
+      if (typeof target.editorHeight === "number") {
+        dom.editorPane.style.height = `${target.editorHeight}px`;
+      } else {
+        dom.editorPane.style.height = "";
+      }
     }
     editor.layout();
 
@@ -993,20 +1168,51 @@
     editor.focus();
   }
 
+  function buildExecSqlForProc(proc) {
+    const qualifiedName = formatQualifiedTable(proc);
+    const params = Array.isArray(proc.columns) ? proc.columns.filter(c => c && c.name) : [];
+    if (params.length === 0) {
+      return `EXEC ${qualifiedName}\n`;
+    }
+    const paramLines = params.map(p => `    ${p.name} = NULL -- ${formatColumnType(p)}`);
+    return `EXEC ${qualifiedName}\n${paramLines.join(",\n")}\n`;
+  }
+
+  function openProcedureInEditor(proc) {
+    if (!proc) return;
+    postToHost("getObjectDefinition", {
+      schema: proc.schemaName || "dbo",
+      name: proc.name
+    });
+  }
+
   function buildTableTreeNode(table, colsToRender, meta, isSearchExpanded) {
     const displayName = formatDisplayTableName(table);
     const qualifiedName = formatQualifiedTable(table);
+    const isProc = meta.type === "P";
 
     const tableNode = document.createElement("div");
     tableNode.className = "tree-table" + (isSearchExpanded ? " expanded" : "");
 
     const row = document.createElement("div");
     row.className = "tree-table-row";
-    row.title = `${displayName} (${colsToRender.length} columns) — Double-click to insert`;
+    row.title = isProc
+      ? `${displayName} (${colsToRender.length} parameters) — Click to open script`
+      : `${displayName} (${colsToRender.length} columns) — Double-click to insert`;
 
     const chevron = document.createElement("span");
     chevron.className = "tree-chevron";
     chevron.innerHTML = ICONS.chevronRight;
+    if (isProc && colsToRender.length === 0) {
+      chevron.style.visibility = "hidden";
+    }
+    if (isProc) {
+      chevron.title = "Toggle parameters";
+      chevron.addEventListener("click", (e) => {
+        e.stopPropagation();
+        tableNode.classList.toggle("expanded");
+      });
+    }
 
     const badge = document.createElement("span");
     badge.className = `obj-icon ${meta.badgeClass}`;
@@ -1026,22 +1232,37 @@
 
     const quickBtn = document.createElement("button");
     quickBtn.className = "tree-quick-btn";
-    quickBtn.textContent = "TOP 100";
-    quickBtn.title = `Insert SELECT TOP 100 * FROM ${qualifiedName}`;
-    quickBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      insertTextAtCursor(`SELECT TOP 100 * FROM ${qualifiedName}\n`);
-    });
+    if (isProc) {
+      quickBtn.textContent = "EXEC";
+      quickBtn.title = `Insert EXEC ${qualifiedName}`;
+      quickBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        insertTextAtCursor(buildExecSqlForProc(table));
+      });
+    } else {
+      quickBtn.textContent = "TOP 100";
+      quickBtn.title = `Insert SELECT TOP 100 * FROM ${qualifiedName}`;
+      quickBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        insertTextAtCursor(`SELECT TOP 100 * FROM ${qualifiedName}\n`);
+      });
+    }
 
     row.append(chevron, badge, nameEl, quickBtn);
 
     row.addEventListener("click", () => {
-      tableNode.classList.toggle("expanded");
+      if (isProc) {
+        openProcedureInEditor(table);
+      } else {
+        tableNode.classList.toggle("expanded");
+      }
     });
 
     row.addEventListener("dblclick", (e) => {
       e.stopPropagation();
-      insertTextAtCursor(qualifiedName);
+      if (!isProc) {
+        insertTextAtCursor(qualifiedName);
+      }
     });
 
     row.addEventListener("contextmenu", (e) => {
@@ -1685,6 +1906,9 @@
 
   function showTableContextMenu(x, y) {
     dom.gridContextMenu.classList.add("hidden");
+    const isProc = contextMenuTable && (contextMenuTable.objectType || "").toUpperCase() === "P";
+    dom.tableContextMenu.querySelectorAll(".proc-only").forEach(el => el.classList.toggle("hidden", !isProc));
+    dom.tableContextMenu.querySelectorAll(".table-only").forEach(el => el.classList.toggle("hidden", isProc));
     dom.tableContextMenu.classList.remove("hidden");
     const rect = dom.tableContextMenu.getBoundingClientRect();
     const maxX = Math.max(4, window.innerWidth - rect.width - 4);
@@ -1726,7 +1950,38 @@
     isQueryRunning = Boolean(running);
   }
 
+  function applyResultsCollapsedState(collapsed, persistToTab = true) {
+    const isCollapsed = Boolean(collapsed);
+    if (dom.resultsPane) {
+      dom.resultsPane.classList.toggle("collapsed", isCollapsed);
+    }
+    if (dom.editorPane) {
+      dom.editorPane.classList.toggle("results-collapsed", isCollapsed);
+      if (!isCollapsed) {
+        const tab = getActiveTab();
+        if (tab && typeof tab.editorHeight === "number") {
+          dom.editorPane.style.height = `${tab.editorHeight}px`;
+        } else {
+          dom.editorPane.style.height = "";
+        }
+      }
+    }
+    if (dom.btnToggleResultsCollapse) {
+      dom.btnToggleResultsCollapse.title = isCollapsed ? "Restore results panel" : "Minimize results panel";
+    }
+    if (persistToTab) {
+      const tab = getActiveTab();
+      if (tab) {
+        tab.resultsCollapsed = isCollapsed;
+      }
+    }
+    if (editor) {
+      requestAnimationFrame(() => editor.layout());
+    }
+  }
+
   function showQueryRunning() {
+    applyResultsCollapsedState(false, true);
     setRunningUiState(true);
     allRowsSelectedSet.clear();
     dom.resultsGrid.classList.remove("grid-all-selected");
@@ -2589,6 +2844,21 @@
           }
           break;
 
+        case "objectDefinitionLoaded":
+          if (msg.payload) {
+            if (msg.payload.error) {
+              showToast(msg.payload.error, "error");
+            } else if (typeof msg.payload.sql === "string") {
+              createTab({ title: msg.payload.name || "Stored Procedure", sql: msg.payload.sql });
+              if (editor) {
+                editor.setPosition({ lineNumber: 1, column: 1 });
+                editor.revealLine(1);
+                editor.focus();
+              }
+            }
+          }
+          break;
+
         case "tableEditMetadataLoaded":
           if (msg.payload) {
             handleTableEditMetadataLoaded(msg.payload);
@@ -2853,6 +3123,21 @@
       }
     });
 
+    if (dom.tctxExec) {
+      dom.tctxExec.addEventListener("click", () => {
+        hideContextMenu();
+        if (!contextMenuTable) return;
+        const hasParams = Array.isArray(contextMenuTable.columns) && contextMenuTable.columns.length > 0;
+        openTableQuickQuery(contextMenuTable, buildExecSqlForProc(contextMenuTable), !hasParams);
+      });
+    }
+    if (dom.tctxSpHelptext) {
+      dom.tctxSpHelptext.addEventListener("click", () => {
+        hideContextMenu();
+        if (!contextMenuTable) return;
+        openProcedureInEditor(contextMenuTable);
+      });
+    }
     if (dom.tctxEdit200) {
       dom.tctxEdit200.addEventListener("click", () => {
         hideContextMenu();
@@ -2869,6 +3154,12 @@
           postToHost("getTableEditMetadata", { schema, table });
           executeCurrentSql();
         }
+      });
+    }
+    if (dom.btnToggleResultsCollapse) {
+      dom.btnToggleResultsCollapse.addEventListener("click", () => {
+        const isCollapsed = dom.resultsPane && dom.resultsPane.classList.contains("collapsed");
+        applyResultsCollapsedState(!isCollapsed, true);
       });
     }
     if (dom.btnToggleEditMode) {
