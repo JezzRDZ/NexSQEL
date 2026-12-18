@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NexSQEL</title>
   <link rel="stylesheet" href="https://unpkg.com/tabulator-tables@6.3.1/dist/css/tabulator_midnight.min.css" />
-  <link rel="stylesheet" href="styles.css?v=127" />
+  <link rel="stylesheet" href="styles.css?v=131" />
 </head>
 <body>
   <div id="app">
@@ -140,7 +140,19 @@
     <main id="workspace">
       <section id="editor-pane">
         <div id="tabs-bar" class="tabs-bar">
-          <div id="tabs-list" class="tabs-list"></div>
+          <div id="tabs-scroll-wrap" class="tabs-scroll-wrap">
+            <button id="btn-tabs-scroll-left" class="tabs-scroll-btn left" title="Scroll tabs left" aria-label="Scroll tabs left">
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <div id="tabs-list" class="tabs-list"></div>
+            <button id="btn-tabs-scroll-right" class="tabs-scroll-btn right" title="Scroll tabs right" aria-label="Scroll tabs right">
+              <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+          </div>
           <button id="btn-add-tab" class="tab-add-btn" title="New tab">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 5v14"></path>
@@ -343,20 +355,67 @@
               <label class="chart-ctl">Type
                 <select id="chart-type-select" class="chart-select">
                   <option value="bar">Bar</option>
+                  <option value="hbar">H-Bar</option>
+                  <option value="stacked">Stacked</option>
                   <option value="line">Line</option>
+                  <option value="area">Area</option>
                   <option value="pie">Pie</option>
+                  <option value="donut">Donut</option>
+                  <option value="scatter">Scatter</option>
                 </select>
               </label>
-              <label class="chart-ctl">X Axis
+              <label class="chart-ctl">X
                 <select id="chart-x-select" class="chart-select"></select>
               </label>
-              <label class="chart-ctl">Y Axis
-                <select id="chart-y-select" class="chart-select"></select>
+              <div class="chart-popover-wrap">
+                <span class="chart-ctl-lbl">Y</span>
+                <button id="btn-chart-y-select" type="button" class="chart-select chart-multi-btn" title="Select one or more Y series">Y Series ▾</button>
+                <div id="chart-y-popover" class="chart-popover hidden"></div>
+              </div>
+              <label class="chart-ctl">Agg
+                <select id="chart-agg-select" class="chart-select">
+                  <option value="none">None</option>
+                  <option value="sum">SUM</option>
+                  <option value="avg">AVG</option>
+                  <option value="count">COUNT</option>
+                  <option value="min">MIN</option>
+                  <option value="max">MAX</option>
+                </select>
               </label>
-              <button id="btn-chart-download" class="secondary-btn" title="Download chart as PNG">Download PNG</button>
+              <div class="chart-popover-wrap">
+                <button id="btn-chart-options" type="button" class="secondary-btn chart-opt-btn" title="Chart display & sorting options">Options ▾</button>
+                <div id="chart-options-popover" class="chart-popover chart-options-popover hidden">
+                  <div class="chart-opt-row">
+                    <span>Sort</span>
+                    <select id="chart-sort-select" class="chart-select">
+                      <option value="orig">Original</option>
+                      <option value="desc">High → Low</option>
+                      <option value="asc">Low → High</option>
+                    </select>
+                  </div>
+                  <div class="chart-opt-row">
+                    <span>Top N</span>
+                    <select id="chart-topn-select" class="chart-select">
+                      <option value="0">All</option>
+                      <option value="10">Top 10</option>
+                      <option value="20" selected>Top 20</option>
+                      <option value="50">Top 50</option>
+                    </select>
+                  </div>
+                  <div class="chart-opt-sep"></div>
+                  <label class="chart-opt-check"><input id="chart-opt-labels" type="checkbox" /> Data Labels</label>
+                  <label class="chart-opt-check"><input id="chart-opt-avg" type="checkbox" /> Average Line (AVG)</label>
+                  <label class="chart-opt-check"><input id="chart-opt-compact" type="checkbox" checked /> Compact Numbers</label>
+                </div>
+              </div>
+              <div class="chart-toolbar-spacer"></div>
+              <button id="btn-chart-copy" type="button" class="secondary-btn" title="Copy chart image to clipboard">Copy PNG</button>
+              <button id="btn-chart-download" type="button" class="secondary-btn" title="Download chart as PNG">Download PNG</button>
             </div>
+            <div id="chart-legend" class="chart-legend hidden"></div>
             <div class="chart-canvas-wrap">
               <canvas id="results-chart-canvas"></canvas>
+              <div id="chart-tooltip" class="chart-tooltip hidden"></div>
             </div>
           </div>
           <div id="error-panel" class="error-panel hidden"></div>
@@ -437,6 +496,10 @@
     <button id="ctx-diff-results" class="context-menu-item">
       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5"></path><path d="M8 21H3v-5"></path><path d="M21 3l-7 7"></path><path d="M3 21l7-7"></path></svg>
       <span>Compare Results (Diff)...</span>
+    </button>
+    <button id="ctx-view-in-charts" class="context-menu-item">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" x2="18" y1="20" y2="10"></line><line x1="12" x2="12" y1="20" y2="4"></line><line x1="6" x2="6" y1="20" y2="14"></line></svg>
+      <span>View in Charts</span>
     </button>
     <div class="context-menu-sep"></div>
     <button id="ctx-view-all-grid" class="context-menu-item">
@@ -574,6 +637,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=127"></script>
+  <script src="app.js?v=131"></script>
 </body>
 </html>

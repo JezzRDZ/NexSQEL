@@ -13,6 +13,8 @@ public sealed class SqlConnectionDialog : Form
 {
     private readonly SqlService _sqlService;
     private readonly bool _isDark;
+    private readonly bool _isMonokai;
+    private readonly Color _accentColor;
     private readonly string? _editingId;
 
     private readonly TextBox _txtName;
@@ -37,6 +39,7 @@ public sealed class SqlConnectionDialog : Form
     {
         _sqlService = sqlService;
         _isDark = isDark;
+        _isMonokai = isMonokai;
         _editingId = isEditing ? initialProfile?.Id : null;
 
         Color bg = isMonokai ? Color.FromArgb(39, 40, 34) : _isDark ? Color.FromArgb(20, 23, 32) : Color.FromArgb(248, 250, 252);
@@ -45,6 +48,7 @@ public sealed class SqlConnectionDialog : Form
         Color fg = isMonokai ? Color.FromArgb(241, 241, 235) : _isDark ? Color.FromArgb(230, 234, 242) : Color.FromArgb(15, 23, 42);
         Color mutedFg = isMonokai ? Color.FromArgb(156, 155, 138) : _isDark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(100, 116, 139);
         Color accent = accentColor ?? (_isDark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235));
+        _accentColor = accent;
         Color accentBorder = ControlPaint.Light(accent, 0.15f);
         Color neutralBg = isMonokai ? Color.FromArgb(47, 48, 42) : _isDark ? Color.FromArgb(29, 34, 48) : Color.White;
         Color neutralBorder = isMonokai ? Color.FromArgb(74, 73, 60) : _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225);
@@ -84,7 +88,7 @@ public sealed class SqlConnectionDialog : Form
                 g,
                 MainForm.ModernButtonIcon.Database,
                 new RectangleF(29, 25, 18, 18),
-                _isDark ? Color.FromArgb(96, 165, 250) : accent);
+                accent);
 
             using var titleFont = new Font("Segoe UI Semibold", 11f, FontStyle.Bold);
             using var subFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
@@ -280,7 +284,7 @@ public sealed class SqlConnectionDialog : Form
         string initialValue,
         string placeholder)
     {
-        var container = new ModernInputContainer(_isDark)
+        var container = new ModernInputContainer(_isDark, _isMonokai, _accentColor)
         {
             Location = new Point(x, y),
             Size = new Size(width, 30)
@@ -394,16 +398,20 @@ public sealed class SqlConnectionDialog : Form
     private sealed class ModernInputContainer : Panel
     {
         private readonly bool _isDark;
+        private readonly bool _isMonokai;
+        private readonly Color _accentColor;
         private bool _focused;
         private bool _inputEnabled = true;
 
         public Color InputBackColor => _inputEnabled
-            ? (_isDark ? Color.FromArgb(29, 34, 48) : Color.White)
-            : (_isDark ? Color.FromArgb(22, 26, 36) : Color.FromArgb(241, 245, 249));
+            ? (_isMonokai ? Color.FromArgb(43, 44, 38) : _isDark ? Color.FromArgb(29, 34, 48) : Color.White)
+            : (_isMonokai ? Color.FromArgb(34, 35, 30) : _isDark ? Color.FromArgb(22, 26, 36) : Color.FromArgb(241, 245, 249));
 
-        public ModernInputContainer(bool isDark)
+        public ModernInputContainer(bool isDark, bool isMonokai = false, Color? accentColor = null)
         {
             _isDark = isDark;
+            _isMonokai = isMonokai;
+            _accentColor = accentColor ?? (isDark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235));
             Padding = new Padding(9, 6, 9, 5);
             BackColor = InputBackColor;
             SetStyle(
@@ -440,8 +448,8 @@ public sealed class SqlConnectionDialog : Form
             g.Clear(parentBg);
 
             Color border = _focused
-                ? (_isDark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235))
-                : (_isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225));
+                ? _accentColor
+                : (_isMonokai ? Color.FromArgb(74, 73, 60) : _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225));
 
             var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             using var path = MainForm.CreateRoundedRectPath(rect, 7f);

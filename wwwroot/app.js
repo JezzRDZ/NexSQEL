@@ -91,6 +91,8 @@
     resultsPane: document.getElementById("results-pane"),
     btnToggleResultsCollapse: document.getElementById("btn-toggle-results-collapse"),
     tabsList: document.getElementById("tabs-list"),
+    btnTabsScrollLeft: document.getElementById("btn-tabs-scroll-left"),
+    btnTabsScrollRight: document.getElementById("btn-tabs-scroll-right"),
     btnAddTab: document.getElementById("btn-add-tab"),
     dbSelect: document.getElementById("db-select"),
     schemaSearch: document.getElementById("schema-search"),
@@ -127,6 +129,7 @@
     editSqlPreviewContent: document.getElementById("edit-sql-preview-content"),
     btnEditPreviewClose: document.getElementById("btn-edit-preview-close"),
     btnDiffResults: document.getElementById("ctx-diff-results"),
+    ctxViewInCharts: document.getElementById("ctx-view-in-charts"),
     btnResultsExportMenu: document.getElementById("btn-results-export-menu"),
     resultsExportDropdown: document.getElementById("results-export-dropdown"),
     btnCopyNoHeaders: document.getElementById("btn-copy-no-headers"),
@@ -140,9 +143,21 @@
     resultsChart: document.getElementById("results-chart"),
     chartTypeSelect: document.getElementById("chart-type-select"),
     chartXSelect: document.getElementById("chart-x-select"),
-    chartYSelect: document.getElementById("chart-y-select"),
+    btnChartYSelect: document.getElementById("btn-chart-y-select"),
+    chartYPopover: document.getElementById("chart-y-popover"),
+    chartAggSelect: document.getElementById("chart-agg-select"),
+    btnChartOptions: document.getElementById("btn-chart-options"),
+    chartOptionsPopover: document.getElementById("chart-options-popover"),
+    chartSortSelect: document.getElementById("chart-sort-select"),
+    chartTopNSelect: document.getElementById("chart-topn-select"),
+    chartOptLabels: document.getElementById("chart-opt-labels"),
+    chartOptAvg: document.getElementById("chart-opt-avg"),
+    chartOptCompact: document.getElementById("chart-opt-compact"),
+    btnChartCopy: document.getElementById("btn-chart-copy"),
     btnChartDownload: document.getElementById("btn-chart-download"),
+    chartLegend: document.getElementById("chart-legend"),
     chartCanvas: document.getElementById("results-chart-canvas"),
+    chartTooltip: document.getElementById("chart-tooltip"),
     diffModal: document.getElementById("diff-modal"),
     btnDiffClose: document.getElementById("btn-diff-close"),
     diffTabA: document.getElementById("diff-tab-a"),
@@ -911,9 +926,26 @@
     runningTabId = activeTabId;
     const activeTab = getActiveTab();
     if (activeTab) {
+      activeTab.lastExecutedSql = sql;
       activeTab.connectionId = activeConnection.id || activeTab.connectionId;
       activeTab.connectionLabel = activeConnection.label || activeTab.connectionLabel;
       activeTab.database = currentDatabase || activeTab.database;
+      const nextDetected = detectEditableTableFromSql(sql);
+      if (activeTab.editState) {
+        const sameTarget = Boolean(
+          nextDetected &&
+          nextDetected.table.toLowerCase() === (activeTab.editState.table || "").toLowerCase() &&
+          (nextDetected.schema || "dbo").toLowerCase() === (activeTab.editState.schema || "dbo").toLowerCase()
+        );
+        if (!sameTarget) {
+          activeTab.editState = null;
+        } else {
+          activeTab.editState.modifiedMap.clear();
+          activeTab.editState.insertedRows.clear();
+          activeTab.editState.deletedIds.clear();
+          activeTab.editState.originalRowsById.clear();
+        }
+      }
       renderTabs();
     }
     postToHost("executeQuery", { sql, database: currentDatabase || "" });
@@ -1011,6 +1043,7 @@
 
     dom.tabsList.innerHTML = "";
     dom.tabsList.appendChild(fragment);
+    requestAnimationFrame(() => updateTabScrollButtons());
   }
 
   function showEmptyResultsView() {
@@ -1966,6 +1999,13 @@
         }
       }
     }
+    setupTabScrollButton(dom.btnTabsScrollLeft, -1);
+    setupTabScrollButton(dom.btnTabsScrollRight, 1);
+    if (dom.tabsList) {
+      dom.tabsList.addEventListener("scroll", () => updateTabScrollButtons(), { passive: true });
+    }
+    window.addEventListener("resize", () => updateTabScrollButtons());
+
     if (dom.btnToggleResultsCollapse) {
       dom.btnToggleResultsCollapse.title = isCollapsed ? "Restore results panel" : "Minimize results panel";
     }
@@ -3013,9 +3053,65 @@
     if (dom.btnModeChart) {
       dom.btnModeChart.addEventListener("click", () => setResultsMode("chart"));
     }
-    if (dom.chartTypeSelect) dom.chartTypeSelect.addEventListener("change", () => renderResultsChart());
-    if (dom.chartXSelect) dom.chartXSelect.addEventListener("change", () => renderResultsChart());
-    if (dom.chartYSelect) dom.chartYSelect.addEventListener("change", () => renderResultsChart());
+    if (dom.ctxViewInCharts) {
+      dom.ctxViewInCharts.addEventListener("click", () => {
+        hideContextMenu();
+        if (!lastQueryResult || !Array.isArray(lastQueryResult.resultSets) || lastQueryResult.resultSets.length === 0) return;
+        const rs = lastQueryResult.resultSets[activeResultSetIndex] || lastQueryResult.resultSets[0];
+        if (!rs) return;
+        populateChartSelectors(rs, true);
+        setResultsMode("chart");
+      });
+    }
+    if (dom.chartTypeSelect) dom.chartTypeSelect.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartXSelect) dom.chartXSelect.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartAggSelect) dom.chartAggSelect.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartSortSelect) dom.chartSortSelect.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartTopNSelect) dom.chartTopNSelect.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartOptLabels) dom.chartOptLabels.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartOptAvg) dom.chartOptAvg.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+    if (dom.chartOptCompact) dom.chartOptCompact.addEventListener("change", () => { syncChartConfigFromUi(); renderResultsChart(); });
+
+    if (dom.btnChartYSelect && dom.chartYPopover) {
+      dom.btnChartYSelect.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (dom.chartOptionsPopover) dom.chartOptionsPopover.classList.add("hidden");
+        dom.chartYPopover.classList.toggle("hidden");
+      });
+    }
+    if (dom.btnChartOptions && dom.chartOptionsPopover) {
+      dom.btnChartOptions.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (dom.chartYPopover) dom.chartYPopover.classList.add("hidden");
+        dom.chartOptionsPopover.classList.toggle("hidden");
+      });
+    }
+    document.addEventListener("click", (e) => {
+      if (dom.chartYPopover && !dom.chartYPopover.classList.contains("hidden") &&
+          !dom.chartYPopover.contains(e.target) && e.target !== dom.btnChartYSelect) {
+        dom.chartYPopover.classList.add("hidden");
+      }
+      if (dom.chartOptionsPopover && !dom.chartOptionsPopover.classList.contains("hidden") &&
+          !dom.chartOptionsPopover.contains(e.target) && e.target !== dom.btnChartOptions) {
+        dom.chartOptionsPopover.classList.add("hidden");
+      }
+    });
+
+    if (dom.btnChartCopy) {
+      dom.btnChartCopy.addEventListener("click", async () => {
+        if (!dom.chartCanvas) return;
+        try {
+          const blob = await new Promise(resolve => dom.chartCanvas.toBlob(resolve, "image/png"));
+          if (blob && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            showToast("Chart copied to clipboard", "success");
+            return;
+          }
+        } catch { /* fallback below */ }
+        showToast("Clipboard image copy not supported; use Download PNG", "info");
+      });
+    }
+
     if (dom.btnChartDownload) {
       dom.btnChartDownload.addEventListener("click", () => {
         if (!dom.chartCanvas) return;
@@ -3023,6 +3119,17 @@
         link.download = `nexsqel-chart-${Date.now()}.png`;
         link.href = dom.chartCanvas.toDataURL("image/png");
         link.click();
+      });
+    }
+
+    if (dom.chartCanvas) {
+      dom.chartCanvas.addEventListener("mousemove", (e) => handleChartCanvasHover(e));
+      dom.chartCanvas.addEventListener("mouseleave", () => {
+        if (chartHoveredIndex !== -1) {
+          chartHoveredIndex = -1;
+          renderResultsChart();
+        }
+        if (dom.chartTooltip) dom.chartTooltip.classList.add("hidden");
       });
     }
     if (dom.btnDiffResults) {
@@ -3156,6 +3263,13 @@
         }
       });
     }
+    setupTabScrollButton(dom.btnTabsScrollLeft, -1);
+    setupTabScrollButton(dom.btnTabsScrollRight, 1);
+    if (dom.tabsList) {
+      dom.tabsList.addEventListener("scroll", () => updateTabScrollButtons(), { passive: true });
+    }
+    window.addEventListener("resize", () => updateTabScrollButtons());
+
     if (dom.btnToggleResultsCollapse) {
       dom.btnToggleResultsCollapse.addEventListener("click", () => {
         const isCollapsed = dom.resultsPane && dom.resultsPane.classList.contains("collapsed");
@@ -3934,25 +4048,90 @@
   }
 
   // =========================================================================
-  // Instant Charting (Bar / Line / Pie)
+  // Instant Charting (Bar / H-Bar / Stacked / Line / Area / Pie / Donut / Scatter)
   // =========================================================================
-  function populateChartSelectors(rs) {
-    if (!rs || !dom.chartXSelect || !dom.chartYSelect) return;
-    const cols = rs.columns || [];
-    dom.chartXSelect.innerHTML = "";
-    dom.chartYSelect.innerHTML = "";
+  let chartHitTargets = [];
+  let chartHoveredIndex = -1;
 
+  function getDefaultChartConfig() {
+    return {
+      type: "bar",
+      xField: "",
+      yFields: [],
+      agg: "none",
+      sort: "orig",
+      topN: 20,
+      showLabels: false,
+      showAvg: false,
+      compactNumbers: true,
+      hiddenSeries: new Set()
+    };
+  }
+
+  function getActiveChartConfig() {
+    const tab = getActiveTab();
+    if (!tab) return getDefaultChartConfig();
+    if (!tab.chartConfig) {
+      tab.chartConfig = getDefaultChartConfig();
+    }
+    return tab.chartConfig;
+  }
+
+  function formatChartNumber(val, compact) {
+    if (!Number.isFinite(val)) return "0";
+    const abs = Math.abs(val);
+    if (compact) {
+      if (abs >= 1e9) return (val / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+      if (abs >= 1e6) return (val / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+      if (abs >= 1e3) return (val / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
+    }
+    if (Math.abs(val - Math.round(val)) < 1e-6) {
+      return Math.round(val).toLocaleString();
+    }
+    return val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+
+  function updateChartYButtonLabel(cols, yFields) {
+    if (!dom.btnChartYSelect) return;
+    if (!yFields || yFields.length === 0) {
+      dom.btnChartYSelect.textContent = "Select Y ▾";
+      return;
+    }
+    if (yFields.length === 1) {
+      const col = cols.find(c => c.field === yFields[0]);
+      dom.btnChartYSelect.textContent = `${col ? col.name : yFields[0]} ▾`;
+      return;
+    }
+    dom.btnChartYSelect.textContent = `${yFields.length} series ▾`;
+  }
+
+  function syncChartConfigFromUi() {
+    const cfg = getActiveChartConfig();
+    if (dom.chartTypeSelect) cfg.type = dom.chartTypeSelect.value;
+    if (dom.chartXSelect) cfg.xField = dom.chartXSelect.value;
+    if (dom.chartAggSelect) cfg.agg = dom.chartAggSelect.value;
+    if (dom.chartSortSelect) cfg.sort = dom.chartSortSelect.value;
+    if (dom.chartTopNSelect) cfg.topN = Number(dom.chartTopNSelect.value) || 0;
+    if (dom.chartOptLabels) cfg.showLabels = Boolean(dom.chartOptLabels.checked);
+    if (dom.chartOptAvg) cfg.showAvg = Boolean(dom.chartOptAvg.checked);
+    if (dom.chartOptCompact) cfg.compactNumbers = Boolean(dom.chartOptCompact.checked);
+  }
+
+  function populateChartSelectors(rs, forceReset = false) {
+    if (!rs || !dom.chartXSelect || !dom.chartYPopover) return;
+    const cols = rs.columns || [];
+    const cfg = getActiveChartConfig();
+    dom.chartXSelect.innerHTML = "";
+    dom.chartYPopover.innerHTML = "";
+
+    const validFields = new Set(cols.map(c => c.field));
     let firstNumericField = null;
+
     for (const col of cols) {
       const optX = document.createElement("option");
       optX.value = col.field;
       optX.textContent = col.name;
       dom.chartXSelect.appendChild(optX);
-
-      const optY = document.createElement("option");
-      optY.value = col.field;
-      optY.textContent = col.name;
-      dom.chartYSelect.appendChild(optY);
 
       if (!firstNumericField && Array.isArray(rs.rows) && rs.rows.length > 0) {
         const sample = rs.rows.find(r => r[col.field] !== null && r[col.field] !== undefined && r[col.field] !== "");
@@ -3962,12 +4141,214 @@
       }
     }
 
-    if (cols.length > 0) dom.chartXSelect.value = cols[0].field;
-    if (firstNumericField) {
-      dom.chartYSelect.value = firstNumericField;
-    } else if (cols.length > 1) {
-      dom.chartYSelect.value = cols[1].field;
+    if (forceReset || !cfg.xField || !validFields.has(cfg.xField)) {
+      cfg.xField = cols.length > 0 ? cols[0].field : "";
     }
+    const existingY = (cfg.yFields || []).filter(f => validFields.has(f));
+    if (forceReset || existingY.length === 0) {
+      const defY = firstNumericField || (cols.length > 1 ? cols[1].field : (cols[0]?.field || ""));
+      cfg.yFields = defY ? [defY] : [];
+      cfg.hiddenSeries = new Set();
+    } else {
+      cfg.yFields = existingY;
+    }
+
+    // Build Multi-Y checkboxes
+    for (const col of cols) {
+      const lbl = document.createElement("label");
+      lbl.className = "chart-opt-check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = col.field;
+      cb.checked = cfg.yFields.includes(col.field);
+      cb.addEventListener("change", () => {
+        const checked = Array.from(dom.chartYPopover.querySelectorAll("input[type='checkbox']:checked")).map(i => i.value);
+        if (checked.length === 0) {
+          cb.checked = true;
+          return;
+        }
+        cfg.yFields = checked;
+        updateChartYButtonLabel(cols, cfg.yFields);
+        renderResultsChart();
+      });
+      lbl.append(cb, document.createTextNode(col.name));
+      dom.chartYPopover.appendChild(lbl);
+    }
+
+    if (dom.chartTypeSelect) dom.chartTypeSelect.value = cfg.type;
+    if (dom.chartXSelect) dom.chartXSelect.value = cfg.xField;
+    if (dom.chartAggSelect) dom.chartAggSelect.value = cfg.agg;
+    if (dom.chartSortSelect) dom.chartSortSelect.value = cfg.sort;
+    if (dom.chartTopNSelect) dom.chartTopNSelect.value = String(cfg.topN);
+    if (dom.chartOptLabels) dom.chartOptLabels.checked = cfg.showLabels;
+    if (dom.chartOptAvg) dom.chartOptAvg.checked = cfg.showAvg;
+    if (dom.chartOptCompact) dom.chartOptCompact.checked = cfg.compactNumbers;
+    updateChartYButtonLabel(cols, cfg.yFields);
+  }
+
+  function prepareChartData(rs, cfg) {
+    const xField = cfg.xField || rs.columns[0]?.field;
+    const yFields = (cfg.yFields && cfg.yFields.length > 0)
+      ? cfg.yFields
+      : [rs.columns[1]?.field || rs.columns[0]?.field].filter(Boolean);
+
+    const colNameByField = new Map((rs.columns || []).map(c => [c.field, c.name]));
+    const seriesMeta = yFields.map(f => ({ field: f, name: colNameByField.get(f) || f }));
+
+    let points = [];
+    if (cfg.agg === "none" || cfg.type === "scatter") {
+      points = rs.rows.map((row, idx) => ({
+        label: row[xField] !== null && row[xField] !== undefined ? String(row[xField]) : `#${idx + 1}`,
+        xNum: Number(row[xField]),
+        values: yFields.map(f => Number(row[f]) || 0)
+      }));
+    } else {
+      const groups = new Map();
+      for (const row of rs.rows) {
+        const key = row[xField] !== null && row[xField] !== undefined ? String(row[xField]) : "(NULL)";
+        if (!groups.has(key)) {
+          groups.set(key, {
+            label: key,
+            count: 0,
+            sums: yFields.map(() => 0),
+            mins: yFields.map(() => Infinity),
+            maxs: yFields.map(() => -Infinity)
+          });
+        }
+        const g = groups.get(key);
+        g.count++;
+        yFields.forEach((f, si) => {
+          const v = Number(row[f]) || 0;
+          g.sums[si] += v;
+          if (v < g.mins[si]) g.mins[si] = v;
+          if (v > g.maxs[si]) g.maxs[si] = v;
+        });
+      }
+      for (const g of groups.values()) {
+        const vals = yFields.map((_, si) => {
+          if (cfg.agg === "count") return g.count;
+          if (cfg.agg === "avg") return g.count > 0 ? g.sums[si] / g.count : 0;
+          if (cfg.agg === "min") return Number.isFinite(g.mins[si]) ? g.mins[si] : 0;
+          if (cfg.agg === "max") return Number.isFinite(g.maxs[si]) ? g.maxs[si] : 0;
+          return g.sums[si];
+        });
+        points.push({ label: g.label, xNum: Number(g.label), values: vals });
+      }
+    }
+
+    // Sorting (by first visible series sum)
+    if (cfg.sort === "desc" || cfg.sort === "asc") {
+      const dir = cfg.sort === "desc" ? -1 : 1;
+      points.sort((a, b) => {
+        const va = a.values.reduce((s, v) => s + v, 0);
+        const vb = b.values.reduce((s, v) => s + v, 0);
+        return (va - vb) * dir;
+      });
+    }
+
+    // Top N (group remainder into "Others" for categorical charts)
+    const limit = cfg.topN > 0 ? cfg.topN : (cfg.type === "pie" || cfg.type === "donut" ? 12 : 200);
+    if (points.length > limit && cfg.type !== "scatter") {
+      const head = points.slice(0, limit);
+      const tail = points.slice(limit);
+      const othersVals = yFields.map((_, si) => tail.reduce((s, p) => s + (p.values[si] || 0), 0));
+      head.push({ label: `Others (${tail.length})`, xNum: NaN, values: othersVals });
+      points = head;
+    }
+
+    return { seriesMeta, points };
+  }
+
+  function renderChartLegend(items, hiddenSet) {
+    if (!dom.chartLegend) return;
+    if (!items || items.length <= 1) {
+      dom.chartLegend.classList.add("hidden");
+      dom.chartLegend.innerHTML = "";
+      return;
+    }
+    dom.chartLegend.classList.remove("hidden");
+    dom.chartLegend.innerHTML = "";
+    for (const item of items) {
+      const el = document.createElement("span");
+      el.className = "chart-legend-item" + (hiddenSet.has(item.key) ? " hidden-series" : "");
+      el.title = "Click to toggle visibility";
+      const sw = document.createElement("span");
+      sw.className = "chart-legend-swatch";
+      sw.style.background = item.color;
+      el.append(sw, document.createTextNode(item.label));
+      el.addEventListener("click", () => {
+        if (hiddenSet.has(item.key)) hiddenSet.delete(item.key);
+        else hiddenSet.add(item.key);
+        renderResultsChart();
+      });
+      dom.chartLegend.appendChild(el);
+    }
+  }
+
+  function handleChartCanvasHover(e) {
+    if (!dom.chartCanvas || !dom.chartTooltip || chartHitTargets.length === 0) return;
+    const rect = dom.chartCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    let hitIdx = -1;
+    for (let i = chartHitTargets.length - 1; i >= 0; i--) {
+      const t = chartHitTargets[i];
+      if (t.kind === "rect") {
+        if (mx >= t.x && mx <= t.x + t.w && my >= t.y && my <= t.y + t.h) {
+          hitIdx = i;
+          break;
+        }
+      } else if (t.kind === "circle") {
+        const dx = mx - t.x, dy = my - t.y;
+        if (dx * dx + dy * dy <= (t.r + 6) * (t.r + 6)) {
+          hitIdx = i;
+          break;
+        }
+      } else if (t.kind === "arc") {
+        const dx = mx - t.cx, dy = my - t.cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist >= t.innerR && dist <= t.outerR) {
+          let ang = Math.atan2(dy, dx);
+          if (ang < -Math.PI / 2) ang += Math.PI * 2;
+          if (ang >= t.startAngle && ang <= t.endAngle) {
+            hitIdx = i;
+            break;
+          }
+        }
+      }
+    }
+
+    if (hitIdx !== chartHoveredIndex) {
+      chartHoveredIndex = hitIdx;
+      renderResultsChart();
+    }
+
+    if (hitIdx === -1) {
+      dom.chartTooltip.classList.add("hidden");
+      return;
+    }
+
+    const hit = chartHitTargets[hitIdx];
+    const pctHtml = hit.pct !== undefined ? ` <span style="opacity:.7">(${hit.pct}%)</span>` : "";
+    dom.chartTooltip.innerHTML = `
+      <div class="chart-tooltip-title">${escapeHtml(hit.title)}</div>
+      <div class="chart-tooltip-row">
+        <span class="chart-legend-swatch" style="background:${hit.color}"></span>
+        <span>${escapeHtml(hit.seriesName)}</span>
+        <span class="chart-tooltip-val">${escapeHtml(hit.valueText)}${pctHtml}</span>
+      </div>
+    `;
+    dom.chartTooltip.classList.remove("hidden");
+
+    const wrapRect = dom.chartCanvas.parentElement.getBoundingClientRect();
+    const ttRect = dom.chartTooltip.getBoundingClientRect();
+    let left = mx + 14;
+    let top = my - ttRect.height - 10;
+    if (left + ttRect.width > wrapRect.width - 8) left = Math.max(6, mx - ttRect.width - 14);
+    if (top < 6) top = my + 14;
+    dom.chartTooltip.style.left = `${left}px`;
+    dom.chartTooltip.style.top = `${top}px`;
   }
 
   function renderResultsChart() {
@@ -3975,11 +4356,15 @@
     const rs = lastQueryResult.resultSets[activeResultSetIndex] || lastQueryResult.resultSets[0];
     if (!rs || !Array.isArray(rs.rows) || rs.rows.length === 0) return;
 
+    const cfg = getActiveChartConfig();
+    const { seriesMeta, points } = prepareChartData(rs, cfg);
+    chartHitTargets = [];
+
     const canvas = dom.chartCanvas;
     const rect = canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(300, Math.floor(rect.width - 24));
-    const height = Math.max(180, Math.floor(rect.height - 24));
+    const width = Math.max(300, Math.floor(rect.width - 16));
+    const height = Math.max(190, Math.floor(rect.height - 16));
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     canvas.style.width = `${width}px`;
@@ -3993,68 +4378,247 @@
     const textMain = style.getPropertyValue("--text-main").trim() || "#e6eaf2";
     const textMuted = style.getPropertyValue("--text-secondary").trim() || "#9aa4b8";
     const borderCol = style.getPropertyValue("--border-strong").trim() || "rgba(255,255,255,0.12)";
+    const palette = [accent, "#10b981", "#f59e0b", "#8b5cf6", "#f43f5e", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#6366f1", "#14b8a6", "#eab308"];
 
     ctx.clearRect(0, 0, width, height);
 
-    const chartType = dom.chartTypeSelect ? dom.chartTypeSelect.value : "bar";
-    const xField = dom.chartXSelect ? dom.chartXSelect.value : rs.columns[0]?.field;
-    const yField = dom.chartYSelect ? dom.chartYSelect.value : rs.columns[1]?.field || rs.columns[0]?.field;
+    const chartType = cfg.type || "bar";
+    const hiddenSet = cfg.hiddenSeries || new Set();
 
-    const maxPoints = chartType === "pie" ? 12 : 40;
-    const data = rs.rows.slice(0, maxPoints).map((row, idx) => ({
-      label: row[xField] !== null && row[xField] !== undefined ? String(row[xField]) : `#${idx + 1}`,
-      value: Number(row[yField]) || 0
-    }));
+    // Pie / Donut
+    if (chartType === "pie" || chartType === "donut") {
+      const sliceItems = points.map((p, i) => ({
+        key: `slice:${i}`,
+        label: p.label,
+        value: Math.max(0, p.values[0] || 0),
+        color: palette[i % palette.length]
+      }));
+      renderChartLegend(sliceItems, hiddenSet);
 
-    const palette = [accent, "#10b981", "#f59e0b", "#8b5cf6", "#f43f5e", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#6366f1", "#14b8a6", "#eab308"];
-
-    if (chartType === "pie") {
-      const total = data.reduce((acc, d) => acc + Math.max(0, d.value), 0);
+      const visibleSlices = sliceItems.filter(s => !hiddenSet.has(s.key));
+      const total = visibleSlices.reduce((acc, d) => acc + d.value, 0);
       if (total <= 0) {
         ctx.fillStyle = textMuted;
         ctx.font = "13px Segoe UI, sans-serif";
-        ctx.fillText("Select a numeric Y Axis column with positive values for Pie chart.", 20, 40);
+        ctx.fillText("Select a numeric Y column with positive values for Pie/Donut chart.", 20, 40);
         return;
       }
-      const radius = Math.min(width * 0.34, height * 0.42);
-      const cx = width * 0.34;
+
+      const outerR = Math.min(width * 0.36, height * 0.42);
+      const innerR = chartType === "donut" ? outerR * 0.56 : 0;
+      const cx = width * 0.5;
       const cy = height * 0.5;
       let startAngle = -Math.PI / 2;
 
-      data.forEach((d, i) => {
-        const val = Math.max(0, d.value);
-        const sliceAngle = (val / total) * Math.PI * 2;
+      visibleSlices.forEach((d) => {
+        const sliceAngle = (d.value / total) * Math.PI * 2;
+        const endAngle = startAngle + sliceAngle;
+        const targetIdx = chartHitTargets.length;
+        const isHovered = targetIdx === chartHoveredIndex;
+        const midAngle = (startAngle + endAngle) / 2;
+        const offset = isHovered ? 6 : 0;
+        const ocx = cx + Math.cos(midAngle) * offset;
+        const ocy = cy + Math.sin(midAngle) * offset;
+
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, radius, startAngle, startAngle + sliceAngle);
+        if (innerR > 0) {
+          ctx.arc(ocx, ocy, outerR, startAngle, endAngle);
+          ctx.arc(ocx, ocy, innerR, endAngle, startAngle, true);
+        } else {
+          ctx.moveTo(ocx, ocy);
+          ctx.arc(ocx, ocy, outerR, startAngle, endAngle);
+        }
         ctx.closePath();
-        ctx.fillStyle = palette[i % palette.length];
+        ctx.fillStyle = d.color;
         ctx.fill();
-        startAngle += sliceAngle;
+
+        const pct = ((d.value / total) * 100).toFixed(1);
+        chartHitTargets.push({
+          kind: "arc",
+          cx, cy, innerR, outerR: outerR + 6, startAngle, endAngle,
+          title: d.label,
+          seriesName: seriesMeta[0]?.name || "Value",
+          valueText: formatChartNumber(d.value, false),
+          pct,
+          color: d.color
+        });
+
+        if (cfg.showLabels && sliceAngle > 0.22) {
+          const lr = innerR > 0 ? (innerR + outerR) / 2 : outerR * 0.65;
+          const lx = ocx + Math.cos(midAngle) * lr;
+          const ly = ocy + Math.sin(midAngle) * lr;
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "600 11px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(`${pct}%`, lx, ly + 4);
+          ctx.textAlign = "left";
+        }
+        startAngle = endAngle;
       });
 
-      // Legend
-      const lx = cx + radius + 32;
-      let ly = Math.max(20, cy - (data.length * 20) / 2);
-      ctx.font = "12px Segoe UI, sans-serif";
-      data.forEach((d, i) => {
-        ctx.fillStyle = palette[i % palette.length];
-        ctx.fillRect(lx, ly - 9, 10, 10);
+      if (chartType === "donut") {
+        ctx.fillStyle = textMuted;
+        ctx.font = "11px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("TOTAL", cx, cy - 6);
         ctx.fillStyle = textMain;
-        const pct = ((Math.max(0, d.value) / total) * 100).toFixed(1);
-        const lbl = d.label.length > 22 ? d.label.slice(0, 21) + "…" : d.label;
-        ctx.fillText(`${lbl} (${pct}%)`, lx + 16, ly);
-        ly += 20;
+        ctx.font = "700 16px Segoe UI, sans-serif";
+        ctx.fillText(formatChartNumber(total, cfg.compactNumbers), cx, cy + 14);
+        ctx.textAlign = "left";
+      }
+      return;
+    }
+
+    // Series legend for multi-series charts
+    const legendItems = seriesMeta.map((s, si) => ({
+      key: `series:${s.field}`,
+      label: s.name,
+      color: palette[si % palette.length]
+    }));
+    renderChartLegend(legendItems, hiddenSet);
+
+    const visibleSeriesIndices = seriesMeta
+      .map((s, si) => ({ s, si, color: palette[si % palette.length] }))
+      .filter(item => !hiddenSet.has(`series:${item.s.field}`));
+
+    if (visibleSeriesIndices.length === 0) {
+      ctx.fillStyle = textMuted;
+      ctx.font = "13px Segoe UI, sans-serif";
+      ctx.fillText("All series are hidden. Click a legend item above to show it.", 20, 40);
+      return;
+    }
+
+    // Horizontal Bar
+    if (chartType === "hbar") {
+      const padL = 128, padR = 26, padT = 14, padB = 28;
+      const plotW = Math.max(80, width - padL - padR);
+      const plotH = Math.max(80, height - padT - padB);
+      const allVals = points.flatMap(p => visibleSeriesIndices.map(v => p.values[v.si] || 0));
+      const maxVal = Math.max(...allVals, 1);
+      const minVal = Math.min(...allVals, 0);
+      const range = maxVal - minVal || 1;
+
+      // Vertical grid lines
+      ctx.strokeStyle = borderCol;
+      ctx.fillStyle = textMuted;
+      ctx.font = "11px Segoe UI, sans-serif";
+      for (let i = 0; i <= 4; i++) {
+        const x = padL + (plotW * i) / 4;
+        const val = minVal + (range * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + plotH);
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.fillText(formatChartNumber(val, cfg.compactNumbers), x, height - 8);
+      }
+      ctx.textAlign = "left";
+
+      const stepY = plotH / Math.max(1, points.length);
+      const groupH = Math.max(4, Math.min(30, stepY * 0.72));
+      const barH = Math.max(3, groupH / visibleSeriesIndices.length);
+      const zeroX = padL + ((0 - minVal) / range) * plotW;
+
+      points.forEach((p, pi) => {
+        const yBase = padT + pi * stepY + (stepY - groupH) / 2;
+        ctx.fillStyle = textMuted;
+        ctx.font = "11px Segoe UI, sans-serif";
+        const lbl = p.label.length > 18 ? p.label.slice(0, 17) + "…" : p.label;
+        ctx.fillText(lbl, 8, padT + pi * stepY + stepY / 2 + 4);
+
+        visibleSeriesIndices.forEach((vs, vi) => {
+          const val = p.values[vs.si] || 0;
+          const valX = padL + ((val - minVal) / range) * plotW;
+          const x = Math.min(zeroX, valX);
+          const w = Math.max(2, Math.abs(valX - zeroX));
+          const y = yBase + vi * barH;
+          const targetIdx = chartHitTargets.length;
+          ctx.fillStyle = vs.color;
+          ctx.globalAlpha = targetIdx === chartHoveredIndex ? 1 : 0.88;
+          ctx.fillRect(x, y, w, Math.max(2, barH - 1));
+          ctx.globalAlpha = 1;
+
+          chartHitTargets.push({
+            kind: "rect", x, y, w, h: Math.max(4, barH),
+            title: p.label,
+            seriesName: vs.s.name,
+            valueText: formatChartNumber(val, false),
+            color: vs.color
+          });
+
+          if (cfg.showLabels) {
+            ctx.fillStyle = textMain;
+            ctx.font = "10px Segoe UI, sans-serif";
+            ctx.fillText(formatChartNumber(val, cfg.compactNumbers), x + w + 4, y + barH * 0.75);
+          }
+        });
       });
       return;
     }
 
-    // Bar & Line chart
-    const padL = 62, padR = 20, padT = 18, padB = 46;
+    // Scatter plot
+    if (chartType === "scatter") {
+      const padL = 62, padR = 20, padT = 18, padB = 38;
+      const plotW = width - padL - padR;
+      const plotH = height - padT - padB;
+      const xVals = points.map((p, i) => Number.isFinite(p.xNum) ? p.xNum : i);
+      const yVals = points.flatMap(p => visibleSeriesIndices.map(v => p.values[v.si] || 0));
+      const minX = Math.min(...xVals), maxX = Math.max(...xVals);
+      const rangeX = maxX - minX || 1;
+      const minY = Math.min(...yVals, 0), maxY = Math.max(...yVals, 1);
+      const rangeY = maxY - minY || 1;
+
+      ctx.strokeStyle = borderCol;
+      ctx.fillStyle = textMuted;
+      ctx.font = "11px Segoe UI, sans-serif";
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        const val = maxY - (rangeY * i) / 4;
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
+        ctx.fillText(formatChartNumber(val, cfg.compactNumbers), 6, y + 4);
+      }
+
+      visibleSeriesIndices.forEach((vs) => {
+        points.forEach((p, i) => {
+          const xv = xVals[i];
+          const yv = p.values[vs.si] || 0;
+          const cx = padL + ((xv - minX) / rangeX) * plotW;
+          const cy = padT + ((maxY - yv) / rangeY) * plotH;
+          const targetIdx = chartHitTargets.length;
+          const r = targetIdx === chartHoveredIndex ? 6 : 4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fillStyle = vs.color;
+          ctx.globalAlpha = 0.85;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          chartHitTargets.push({
+            kind: "circle", x: cx, y: cy, r: 5,
+            title: `X: ${p.label}`,
+            seriesName: vs.s.name,
+            valueText: formatChartNumber(yv, false),
+            color: vs.color
+          });
+        });
+      });
+      return;
+    }
+
+    // Vertical Bar / Stacked / Line / Area
+    const padL = 64, padR = 20, padT = 18, padB = 44;
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
-    const maxVal = Math.max(...data.map(d => d.value), 1);
-    const minVal = Math.min(...data.map(d => d.value), 0);
+
+    let maxVal = 1, minVal = 0;
+    if (chartType === "stacked") {
+      const sums = points.map(p => visibleSeriesIndices.reduce((s, vs) => s + Math.max(0, p.values[vs.si] || 0), 0));
+      maxVal = Math.max(...sums, 1);
+      minVal = 0;
+    } else {
+      const allVals = points.flatMap(p => visibleSeriesIndices.map(vs => p.values[vs.si] || 0));
+      maxVal = Math.max(...allVals, 1);
+      minVal = Math.min(...allVals, 0);
+    }
     const range = maxVal - minVal || 1;
 
     // Horizontal grid lines
@@ -4069,53 +4633,168 @@
       ctx.moveTo(padL, y);
       ctx.lineTo(width - padR, y);
       ctx.stroke();
-      ctx.fillText(val >= 1000 ? val.toLocaleString(undefined, { maximumFractionDigits: 1 }) : val.toFixed(1), 6, y + 4);
+      ctx.fillText(formatChartNumber(val, cfg.compactNumbers), 6, y + 4);
     }
 
-    const stepX = plotW / Math.max(1, data.length);
+    const stepX = plotW / Math.max(1, points.length);
+    const zeroY = padT + ((maxVal - 0) / range) * plotH;
+
     if (chartType === "bar") {
-      const barW = Math.max(4, Math.min(44, stepX * 0.68));
-      data.forEach((d, i) => {
-        const x = padL + i * stepX + (stepX - barW) / 2;
-        const zeroY = padT + ((maxVal - 0) / range) * plotH;
-        const valY = padT + ((maxVal - d.value) / range) * plotH;
-        const y = Math.min(zeroY, valY);
-        const h = Math.max(2, Math.abs(zeroY - valY));
-        ctx.fillStyle = accent;
-        ctx.fillRect(x, y, barW, h);
+      const groupW = Math.max(6, Math.min(54, stepX * 0.72));
+      const barW = Math.max(3, groupW / visibleSeriesIndices.length);
+      points.forEach((p, pi) => {
+        const xBase = padL + pi * stepX + (stepX - groupW) / 2;
+        visibleSeriesIndices.forEach((vs, vi) => {
+          const val = p.values[vs.si] || 0;
+          const valY = padT + ((maxVal - val) / range) * plotH;
+          const x = xBase + vi * barW;
+          const y = Math.min(zeroY, valY);
+          const h = Math.max(2, Math.abs(zeroY - valY));
+          const targetIdx = chartHitTargets.length;
+          ctx.fillStyle = vs.color;
+          ctx.globalAlpha = targetIdx === chartHoveredIndex ? 1 : 0.88;
+          ctx.fillRect(x, y, Math.max(2, barW - 1), h);
+          ctx.globalAlpha = 1;
+
+          chartHitTargets.push({
+            kind: "rect", x, y, w: Math.max(4, barW), h,
+            title: p.label,
+            seriesName: vs.s.name,
+            valueText: formatChartNumber(val, false),
+            color: vs.color
+          });
+
+          if (cfg.showLabels) {
+            ctx.fillStyle = textMain;
+            ctx.font = "10px Segoe UI, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(formatChartNumber(val, cfg.compactNumbers), x + barW / 2, y - 4);
+            ctx.textAlign = "left";
+          }
+        });
+      });
+    } else if (chartType === "stacked") {
+      const barW = Math.max(6, Math.min(46, stepX * 0.68));
+      points.forEach((p, pi) => {
+        const x = padL + pi * stepX + (stepX - barW) / 2;
+        let acc = 0;
+        const rowTotal = visibleSeriesIndices.reduce((s, vs) => s + Math.max(0, p.values[vs.si] || 0), 0);
+        visibleSeriesIndices.forEach((vs) => {
+          const val = Math.max(0, p.values[vs.si] || 0);
+          const yBottom = padT + ((maxVal - acc) / range) * plotH;
+          acc += val;
+          const yTop = padT + ((maxVal - acc) / range) * plotH;
+          const h = Math.max(1, yBottom - yTop);
+          const targetIdx = chartHitTargets.length;
+          ctx.fillStyle = vs.color;
+          ctx.globalAlpha = targetIdx === chartHoveredIndex ? 1 : 0.9;
+          ctx.fillRect(x, yTop, barW, h);
+          ctx.globalAlpha = 1;
+
+          chartHitTargets.push({
+            kind: "rect", x, y: yTop, w: barW, h,
+            title: p.label,
+            seriesName: vs.s.name,
+            valueText: formatChartNumber(val, false),
+            pct: rowTotal > 0 ? ((val / rowTotal) * 100).toFixed(1) : "0",
+            color: vs.color
+          });
+        });
+        if (cfg.showLabels && rowTotal > 0) {
+          const yTop = padT + ((maxVal - acc) / range) * plotH;
+          ctx.fillStyle = textMain;
+          ctx.font = "10px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(formatChartNumber(rowTotal, cfg.compactNumbers), x + barW / 2, yTop - 4);
+          ctx.textAlign = "left";
+        }
       });
     } else {
-      ctx.beginPath();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.2;
-      data.forEach((d, i) => {
-        const x = padL + i * stepX + stepX / 2;
-        const y = padT + ((maxVal - d.value) / range) * plotH;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+      // Line / Area
+      visibleSeriesIndices.forEach((vs) => {
+        const coords = points.map((p, i) => ({
+          x: padL + i * stepX + stepX / 2,
+          y: padT + ((maxVal - (p.values[vs.si] || 0)) / range) * plotH,
+          val: p.values[vs.si] || 0,
+          label: p.label
+        }));
 
-      ctx.fillStyle = accent;
-      data.forEach((d, i) => {
-        const x = padL + i * stepX + stepX / 2;
-        const y = padT + ((maxVal - d.value) / range) * plotH;
+        if (chartType === "area" && coords.length > 0) {
+          ctx.beginPath();
+          coords.forEach((c, i) => i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y));
+          ctx.lineTo(coords[coords.length - 1].x, zeroY);
+          ctx.lineTo(coords[0].x, zeroY);
+          ctx.closePath();
+          ctx.fillStyle = vs.color;
+          ctx.globalAlpha = 0.18;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+
         ctx.beginPath();
-        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.strokeStyle = vs.color;
+        ctx.lineWidth = 2.2;
+        coords.forEach((c, i) => i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y));
+        ctx.stroke();
+
+        coords.forEach((c) => {
+          const targetIdx = chartHitTargets.length;
+          const r = targetIdx === chartHoveredIndex ? 5.5 : 3.5;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = vs.color;
+          ctx.fill();
+          chartHitTargets.push({
+            kind: "circle", x: c.x, y: c.y, r: 5,
+            title: c.label,
+            seriesName: vs.s.name,
+            valueText: formatChartNumber(c.val, false),
+            color: vs.color
+          });
+          if (cfg.showLabels) {
+            ctx.fillStyle = textMain;
+            ctx.font = "10px Segoe UI, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(formatChartNumber(c.val, cfg.compactNumbers), c.x, c.y - 7);
+            ctx.textAlign = "left";
+          }
+        });
       });
     }
 
-    // X labels (throttled so they don't overlap)
-    const labelEvery = Math.max(1, Math.ceil(data.length / 10));
+    // Optional Average reference line (AVG of first visible series)
+    if (cfg.showAvg && points.length > 0) {
+      const firstVs = visibleSeriesIndices[0];
+      const avg = points.reduce((s, p) => s + (p.values[firstVs.si] || 0), 0) / points.length;
+      const avgY = padT + ((maxVal - avg) / range) * plotH;
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(padL, avgY);
+      ctx.lineTo(width - padR, avgY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#f59e0b";
+      ctx.font = "600 10.5px Segoe UI, sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(`AVG: ${formatChartNumber(avg, cfg.compactNumbers)}`, width - padR - 4, avgY - 4);
+      ctx.restore();
+    }
+
+    // X labels
+    const labelEvery = Math.max(1, Math.ceil(points.length / 10));
     ctx.fillStyle = textMuted;
     ctx.font = "11px Segoe UI, sans-serif";
-    data.forEach((d, i) => {
+    points.forEach((p, i) => {
       if (i % labelEvery !== 0) return;
       const x = padL + i * stepX + stepX / 2;
-      const lbl = d.label.length > 12 ? d.label.slice(0, 11) + "…" : d.label;
-      ctx.fillText(lbl, Math.max(padL, x - 24), height - 16);
+      const lbl = p.label.length > 12 ? p.label.slice(0, 11) + "…" : p.label;
+      ctx.textAlign = "center";
+      ctx.fillText(lbl, x, height - 14);
     });
+    ctx.textAlign = "left";
   }
 
   // =========================================================================
@@ -4511,14 +5190,70 @@
     });
   }
 
+  function updateTabScrollButtons() {
+    if (!dom.tabsList) return;
+    const maxScroll = dom.tabsList.scrollWidth - dom.tabsList.clientWidth;
+    const canLeft = dom.tabsList.scrollLeft > 1;
+    const canRight = maxScroll > 1 && dom.tabsList.scrollLeft < maxScroll - 1;
+    if (dom.btnTabsScrollLeft) dom.btnTabsScrollLeft.classList.toggle("can-scroll", canLeft);
+    if (dom.btnTabsScrollRight) dom.btnTabsScrollRight.classList.toggle("can-scroll", canRight);
+  }
+
+  function setupTabScrollButton(btn, direction) {
+    if (!btn || !dom.tabsList) return;
+    let holdTimer = null;
+    let rafId = null;
+    let isHolding = false;
+    let lastTs = 0;
+
+    const stopScrolling = (shouldClickJump) => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      btn.classList.remove("scrolling");
+      if (shouldClickJump && !isHolding) {
+        dom.tabsList.scrollBy({ left: direction * 150, behavior: "smooth" });
+      }
+      isHolding = false;
+    };
+
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      isHolding = false;
+      btn.classList.add("scrolling");
+      holdTimer = setTimeout(() => {
+        isHolding = true;
+        lastTs = performance.now();
+        const step = (ts) => {
+          const dt = Math.min(50, ts - lastTs);
+          lastTs = ts;
+          dom.tabsList.scrollLeft += direction * (dt * 0.45);
+          updateTabScrollButtons();
+          rafId = requestAnimationFrame(step);
+        };
+        rafId = requestAnimationFrame(step);
+      }, 160);
+    });
+
+    btn.addEventListener("pointerup", () => stopScrolling(true));
+    btn.addEventListener("pointerleave", () => stopScrolling(false));
+    btn.addEventListener("pointercancel", () => stopScrolling(false));
+  }
+
   function syncEditModeUiForActiveTab(resultSets) {
     const tab = getActiveTab();
     if (!tab || !dom.btnToggleEditMode || !dom.editModeBar) return;
 
-    const sql = tab.model ? tab.model.getValue() : "";
+    const sql = tab.lastExecutedSql || (tab.model ? tab.model.getValue() : "");
     const detected = detectEditableTableFromSql(sql);
 
-    if (resultSets.length === 1 && (detected || (tab.editState && tab.editState.table))) {
+    if (resultSets.length === 1 && detected) {
       dom.btnToggleEditMode.classList.remove("hidden");
       const isEnabled = Boolean(tab.editState && tab.editState.enabled);
       dom.btnToggleEditMode.classList.toggle("btn-edit-active", isEnabled);
@@ -4564,10 +5299,10 @@
       return;
     }
 
-    const sql = tab.model ? tab.model.getValue() : "";
+    const sql = tab.lastExecutedSql || (tab.model ? tab.model.getValue() : "");
     const detected = detectEditableTableFromSql(sql);
-    const schema = (tab.editState && tab.editState.schema) || (detected && detected.schema) || "dbo";
-    const table = (tab.editState && tab.editState.table) || (detected && detected.table) || "";
+    const schema = (detected && detected.schema) || "dbo";
+    const table = (detected && detected.table) || "";
     if (!table) return;
 
     tab.editState = createInitialEditState(schema, table, true);

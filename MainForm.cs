@@ -2882,16 +2882,16 @@ public sealed class MainForm : Form
                 g.Clear(parentBg);
 
                 Color fill = !Enabled
-                    ? (_isDark ? Color.FromArgb(22, 26, 36) : Color.FromArgb(241, 245, 249))
+                    ? (_isMonokai ? Color.FromArgb(34, 35, 30) : _isDark ? Color.FromArgb(22, 26, 36) : Color.FromArgb(241, 245, 249))
                     : (_hovered || DroppedDown
-                        ? (_isDark ? Color.FromArgb(35, 41, 58) : Color.FromArgb(248, 250, 252))
-                        : (_isDark ? Color.FromArgb(29, 34, 48) : Color.White));
+                        ? (_isMonokai ? Color.FromArgb(52, 53, 45) : _isDark ? Color.FromArgb(35, 41, 58) : Color.FromArgb(248, 250, 252))
+                        : (_isMonokai ? Color.FromArgb(43, 44, 38) : _isDark ? Color.FromArgb(29, 34, 48) : Color.White));
 
                 Color border = (Focused || DroppedDown)
                     ? _accentColor
                     : (_hovered
-                        ? (_isDark ? Color.FromArgb(78, 90, 118) : Color.FromArgb(148, 163, 184))
-                        : (_isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225)));
+                        ? (_isMonokai ? Color.FromArgb(95, 94, 78) : _isDark ? Color.FromArgb(78, 90, 118) : Color.FromArgb(148, 163, 184))
+                        : (_isMonokai ? Color.FromArgb(74, 73, 60) : _isDark ? Color.FromArgb(53, 61, 82) : Color.FromArgb(203, 213, 225)));
 
                 var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
                 using var path = CreateRoundedRectPath(rect, 8f);
